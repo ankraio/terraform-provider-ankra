@@ -2,6 +2,7 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_security_settings` - the organisation's security fix deadlines, as **Change goals** on **Security → Dashboard** sets them: `critical_fix_days` and `high_fix_days`, each 1 to 365 days (defaults 30 and 90), the goals the dashboard measures time to fix against. One per organisation, and it needs no provider `project_id`. Creating it over deadlines set outside Terraform that differ from the configuration is refused, so import it as `security_settings`. The platform has no reset, so destroy writes the default back for each deadline the configuration set and keeps the other. Needs an Ankra platform from 2026-11-28 or later.
 * **New Resource:** `ankra_application_alert` - an alert of one application on one of its environments (`ankra application alerts`): it fires when `failed_share_pct`, `p95_ms` or `restarts` reads above a threshold for 1 to 60 minutes in a row, and notifies 1 to 5 alert destinations by id. Every member except `application_id` changes in place, including the environment. `severity` is `warning` when created without one; leaving it out later keeps the stored severity, so the plan shows no change the platform would not make. A failed read is an error; only the platform's answer that the alert or its application is gone plans it again. Import as `<application_id>/<alert_id>`. Destroy deletes the alert and its rule.
 
 ENHANCEMENTS:
