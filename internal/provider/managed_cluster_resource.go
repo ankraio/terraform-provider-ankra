@@ -96,29 +96,32 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 	attributes["credential_id"] = optionalReplaceString(
 		"Cloud credential id used to create the cluster. Required for every provider except `ankracloud_k8s`, " +
 			"which uses the organisation's built-in Ankra Cloud credential when unset.")
-	attributes["location"] = requiredReplaceString("Region or location of the cluster, in the provider's vocabulary.")
+	attributes["location"] = requiredReplaceString("Region or location of the cluster, in the provider's vocabulary. " +
+		"For `transip` it is the availability zone, such as `ams0` or `rtm0`, and a pool that names no `zone` takes it.")
 	attributes["kubernetes_version"] = optionalReplaceString(
-		"Kubernetes version. Unset takes the provider's default. Upgrading is `ankra cluster managed upgrade`, which this resource does not do.")
-	attributes["cni"] = optionalReplaceString("Container network interface, where the provider offers a choice.")
+		"Kubernetes version (for `transip` a TransIP release, such as `1.36.6`). Unset takes the provider's default. " +
+			"Upgrading is `ankra cluster managed upgrade`, which this resource does not do.")
+	attributes["cni"] = optionalReplaceString("Container network interface, where the provider offers a choice. `transip` offers none.")
 	attributes["ha"] = schema.BoolAttribute{
-		MarkdownDescription: "Ask for a highly available control plane, where the provider offers one.",
+		MarkdownDescription: "Ask for a highly available control plane, where the provider offers one. `transip` offers none.",
 		Optional:            true,
 		PlanModifiers:       []planmodifier.Bool{clusterReplaceBool()},
 	}
-	attributes["cluster_plan"] = optionalReplaceString("Control-plane plan or tier, where the provider sells several.")
+	attributes["cluster_plan"] = optionalReplaceString("Control-plane plan or tier, where the provider sells several. `transip` sells none.")
 	attributes["provider_options"] = schema.StringAttribute{
 		MarkdownDescription: "The provider's own options as a JSON object, for example " +
 			"`jsonencode({ resource_group = \"rg\", private_cluster = false })` for `aks` or " +
 			"`jsonencode({ private_network_id = \"...\" })` for `kapsule`. Sent under the key named after " +
-			"`provider_name` (`aks`, `eks`, `gke`, `ovh_mks`, `kapsule`, `ankracloud_k8s`, `uks`). Compared as JSON, " +
-			"so formatting does not matter. Changing it forces replacement.",
+			"`provider_name` (`aks`, `eks`, `gke`, `ovh_mks`, `kapsule`, `ankracloud_k8s`, `uks`; `transip` takes none). " +
+			"Compared as JSON, so formatting does not matter. Changing it forces replacement.",
 		Optional:      true,
 		CustomType:    jsontypes.NormalizedType{},
 		PlanModifiers: []planmodifier.String{clusterReplaceString()},
 		Validators:    []validator.String{managedProviderOptionsValidator{}},
 	}
 	attributes["node_pools"] = schema.MapNestedAttribute{
-		MarkdownDescription: "The cluster's node pools, keyed by pool name; at least one. Adding a key adds a pool and " +
+		MarkdownDescription: "The cluster's node pools, keyed by pool name; at least one (TransIP orders the cluster " +
+			"together with its first pool). Adding a key adds a pool and " +
 			"removing one deletes it, in place. `node_count` and `autoscaling` change in place. Any other change to an " +
 			"existing pool is refused at plan time, because the provider cannot apply it: rename the key instead, which " +
 			"adds the new pool before removing the old one. Pools managed by `ankra_managed_node_pool` must not be listed here.",
@@ -175,8 +178,16 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 	}
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A managed Kubernetes cluster that the provider (DigitalOcean DOKS, UpCloud UKS, GKE, AKS, " +
-			"EKS, OVHcloud MKS, Scaleway Kapsule or Ankra Cloud Kubernetes) builds and Ankra connects. The " +
+			"EKS, OVHcloud MKS, Scaleway Kapsule, Ankra Cloud Kubernetes or TransIP Kubernetes) builds and Ankra connects. The " +
 			"counterpart of `ankra cluster managed create` and `ankra cluster managed delete`.\n\n" +
+			"**TransIP** (`provider_name = \"transip\"`, with an `ankra_transip_credential`) is in closed beta: the platform " +
+			"answers 404 until TransIP is enabled for the organisation. `location` is the availability zone, a pool's `size` " +
+			"a TransIP node spec such as `node-k4`, and TransIP takes 1 to 50 nodes per pool. Pool names are lowercase letters " +
+			"and digits with single `-` between them, at most 40 characters. `cni`, `ha`, `cluster_plan`, `provider_options` " +
+			"and the pools' `root_volume_type`, `root_volume_size_gb` and `spot` are refused at plan time. TransIP documents " +
+			"no node label that names a node's pool, so Ankra cannot tell when a new pool's nodes are Ready: renaming a pool " +
+			"key adds the new pool, keeps the old one and fails the apply, and the next apply deletes the old pool. Run it " +
+			"once the new pool's nodes are Ready.\n\n" +
 			"Import by `<provider_name>/<cluster_id>`. The platform does not return the creation arguments, so the " +
 			"first apply after an import adopts the configured values without replacing the cluster; node pools are " +
 			"read back, and pools the configuration does not list are released from management, never deleted, by " +
@@ -189,8 +200,9 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 }
 
 // ValidateConfig refuses a configuration the platform would refuse: a
-// credential is required for every provider but ankracloud_k8s, and a
-// cluster needs at least one node pool.
+// credential is required for every provider but ankracloud_k8s, a cluster
+// needs at least one node pool, and a TransIP cluster takes neither the
+// arguments TransIP has no use for nor a pool name it cannot list.
 func (clusterResource *managedClusterResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
 	var provider, credentialID types.String
 	var nodePools types.Map
@@ -204,7 +216,13 @@ func (clusterResource *managedClusterResource) ValidateConfig(ctx context.Contex
 		response.Diagnostics.AddAttributeError(path.Root("node_pools"), "No node pools",
 			"A managed cluster needs at least one node pool.")
 	}
-	if provider.IsUnknown() || provider.IsNull() || !credentialID.IsNull() {
+	if provider.IsUnknown() || provider.IsNull() {
+		return
+	}
+	if provider.ValueString() == client.ManagedProviderTransIP {
+		validateTransIPManagedCluster(ctx, request.Config, nodePools, &response.Diagnostics)
+	}
+	if !credentialID.IsNull() {
 		return
 	}
 	if provider.ValueString() != client.ManagedProviderAnkraCloudK8s {

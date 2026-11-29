@@ -36,6 +36,9 @@ import (
 //     none; Kapsule and Ankra Cloud Kubernetes are only deleted through POST
 //     .../delete-provider-cluster, their bare DELETE is a disconnect; a delete
 //     naming the wrong provider answers 200 success with nothing marked;
+//   - a TransIP pool that names no zone is placed in the cluster's location
+//     on create, and on a later add in the zone the cluster's pools share
+//     (400 when they share none); TransIP reports no root volume;
 //   - the playground status keeps answering 200 for a destroyed environment,
 //     with phase "deprovisioning" and then "removed"; resizing from or to the
 //     trial is a 400.
@@ -393,6 +396,14 @@ func (fake *lanesFake) registerNodeGroupRoutes(t *testing.T) {
 // request named no placement.
 var lanesFakeProviderPlacement = map[string]any{"zone": "fr-par-1", "root_volume_type": "b_ssd", "root_volume_size_gb": 20}
 
+// lanesFakeTransIPPlacement is what TransIP reports for a pool whose request
+// named no zone: the cluster's zone on create, and on a later add the zone
+// the cluster's pools share. A TransIP node spec fixes the disk, so no root
+// volume is reported.
+func lanesFakeTransIPPlacement(zone any) map[string]any {
+	return map[string]any{"zone": zone, "root_volume_type": nil, "root_volume_size_gb": nil}
+}
+
 // lanesFakePoolLabelKeys mirrors the provider pool labels Ankra knows.
 var lanesFakePoolLabelKeys = map[string]string{
 	"doks": "doks.digitalocean.com/node-pool", "aks": "kubernetes.azure.com/agentpool",
@@ -457,12 +468,12 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 		}
 		return found
 	}
-	poolRow := func(body map[string]any) map[string]any {
+	poolRow := func(body map[string]any, placement map[string]any) map[string]any {
 		row := map[string]any{
 			"name": body["name"], "size": body["size"], "count": body["count"], "status": "running",
 			"labels": map[string]any{}, "taints": []any{}, "autoscaling": nil, "externally_managed": false,
 		}
-		for field, providerDefault := range lanesFakeProviderPlacement {
+		for field, providerDefault := range placement {
 			row[field] = providerDefault
 			if requested, ok := body[field]; ok && requested != nil {
 				row[field] = requested
@@ -498,10 +509,14 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 		cluster.project = request.Header.Get(lanesFakeProjectHeader)
 		cluster.stepErrorReads = fake.managedStepErrorReads
 		cluster.stepError = map[string]any{"step_name": "create_cluster", "message": "quota exceeded for instances"}
+		placement := lanesFakeProviderPlacement
+		if provider == "transip" {
+			placement = lanesFakeTransIPPlacement(body["location"])
+		}
 		pools, _ := body["node_pools"].([]any)
 		for _, rawPool := range pools {
 			pool, _ := rawPool.(map[string]any)
-			cluster.pools[fmt.Sprint(pool["name"])] = poolRow(pool)
+			cluster.pools[fmt.Sprint(pool["name"])] = poolRow(pool, placement)
 		}
 		writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": cluster.id, "name": cluster.name, "provenance": map[string]any{}})
 	})
@@ -558,10 +573,25 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 			writeJSON(t, writer, http.StatusConflict, map[string]any{"detail": "Node pool already exists"})
 			return
 		}
+		placement := lanesFakeProviderPlacement
+		if found.kind == "transip" {
+			zones := map[any]bool{}
+			for _, pool := range found.pools {
+				zones[pool["zone"]] = true
+			}
+			if _, named := body["zone"]; !named && len(zones) != 1 {
+				writeJSON(t, writer, http.StatusBadRequest, map[string]any{
+					"detail": "node pool " + name + " names no availability zone, and TransIP needs one for every node pool"})
+				return
+			}
+			for zone := range zones {
+				placement = lanesFakeTransIPPlacement(zone)
+			}
+		}
 		fake.createBodies["pool "+name] = append(fake.createBodies["pool "+name], body)
 		fake.events = append(fake.events, "add pool "+name)
 		fake.poolReadyReads[name] = 1
-		found.pools[name] = poolRow(body)
+		found.pools[name] = poolRow(body, placement)
 		writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": found.id, "node_pool_name": name, "count": body["count"]})
 	})
 	fake.handle("PATCH /api/v1/clusters/managed/{provider}/{id}/node-pools/{pool}", func(writer http.ResponseWriter, request *http.Request) {

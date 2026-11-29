@@ -23,9 +23,10 @@ import (
 )
 
 var (
-	_ resource.Resource                = (*managedNodePoolResource)(nil)
-	_ resource.ResourceWithConfigure   = (*managedNodePoolResource)(nil)
-	_ resource.ResourceWithImportState = (*managedNodePoolResource)(nil)
+	_ resource.Resource                   = (*managedNodePoolResource)(nil)
+	_ resource.ResourceWithConfigure      = (*managedNodePoolResource)(nil)
+	_ resource.ResourceWithImportState    = (*managedNodePoolResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*managedNodePoolResource)(nil)
 )
 
 type managedNodePoolResource struct {
@@ -93,19 +94,38 @@ func (poolResource *managedNodePoolResource) Schema(ctx context.Context, _ resou
 	}
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A node pool of a managed Kubernetes cluster (DOKS, UKS, GKE, AKS, EKS, OVHcloud MKS, " +
-			"Kapsule or Ankra Cloud Kubernetes). The counterpart of `ankra cluster managed node-pool add|update|delete`. " +
+			"Kapsule, Ankra Cloud Kubernetes or TransIP Kubernetes). The counterpart of `ankra cluster managed node-pool add|update|delete`. " +
 			"`node_count` and `autoscaling` change in place. A `size` change replaces the pool blue/green at the platform " +
 			"and keeps the resource: a new pool of the new size (with the same count, labels, taints, zone and autoscaling) " +
 			"is created, becomes ready, and the old pool is deleted; `current_pool_name` then names the new pool. Apply waits " +
 			"for this up to the `update` timeout (default 90 minutes). Destroy also deletes a replacement pool of this " +
 			"resource that is still listed, so a size change still running is not left behind. Every other argument " +
 			"replaces the resource. Pools " +
-			"declared in `ankra_managed_cluster.node_pools` are managed there; use this resource for the others.",
+			"declared in `ankra_managed_cluster.node_pools` are managed there; use this resource for the others.\n\n" +
+			"A `transip` pool's `name` is lowercase letters and digits with single `-` between them, at most 40 characters, " +
+			"and a pool without `zone` takes the zone the cluster's pools share (one whose pools sit in several zones needs `zone`). " +
+			"`root_volume_type`, `root_volume_size_gb` " +
+			"and `spot` are refused at plan time for `transip`: a TransIP node spec fixes the disk and TransIP sells no spot capacity.",
 		Attributes: attributes,
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{Update: true}),
 		},
 	}
+}
+
+// ValidateConfig refuses, for a TransIP pool, a name the platform cannot list
+// and the arguments TransIP has no use for.
+func (poolResource *managedNodePoolResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
+	var provider, name types.String
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("provider_name"), &provider)...)
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("name"), &name)...)
+	if response.Diagnostics.HasError() || provider.ValueString() != client.ManagedProviderTransIP {
+		return
+	}
+	if !name.IsNull() && !name.IsUnknown() {
+		validateTransIPPoolName(path.Root("name"), name.ValueString(), &response.Diagnostics)
+	}
+	validateTransIPConfigAttributes(ctx, request.Config, transIPRefusedPoolAttributes, &response.Diagnostics)
 }
 
 func (poolResource *managedNodePoolResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {

@@ -43,6 +43,7 @@ var credentialFakeRotatable = map[string][]string{
 	"hetzner": {"api_token"}, "upcloud": {"api_token"}, "digitalocean": {"api_token"}, "ankracloud": {"api_token"},
 	"ovh": {"application_key", "application_secret", "consumer_key"}, "azure": {"client_id", "client_secret"},
 	"scaleway": {"access_key", "secret_key"}, "proxmox": {"token_id", "token_secret"}, "morpheus": {"access_token"},
+	"transip": {"private_key"},
 }
 
 // credentialFakeRefusedSecret is a secret value the fake's provider check
