@@ -28,6 +28,18 @@ type Cluster struct {
 	// LatestStepError is the newest unrepaired step failure of a cluster
 	// that is still creating; nil otherwise.
 	LatestStepError *ClusterStepError `json:"latest_step_error,omitempty"`
+	// SetupStopped names the operation the setup of a cluster Ankra builds
+	// stopped at; nil while the setup is progressing or once it succeeded.
+	SetupStopped *ClusterSetupStopped `json:"setup_stopped,omitempty"`
+}
+
+// ClusterSetupStopped is the failed, critical or cancelled operation a
+// cluster's setup stopped at. A cluster keeps its setup state after a failed
+// create, so this is what tells a stopped setup from one still progressing.
+type ClusterSetupStopped struct {
+	ExecutionID  string  `json:"execution_id"`
+	Status       string  `json:"status"`
+	ErrorExcerpt *string `json:"error_excerpt"`
 }
 
 // ClusterStepError names the step a creating cluster is stuck on.
