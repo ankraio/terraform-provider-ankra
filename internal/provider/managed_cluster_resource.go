@@ -74,6 +74,8 @@ type managedClusterModel struct {
 	ForceDestroy         types.Bool                       `tfsdk:"force_destroy"`
 	WaitForReady         types.Bool                       `tfsdk:"wait_for_ready"`
 	WaitForAgent         types.Bool                       `tfsdk:"wait_for_agent"`
+	PlacementState       types.String                     `tfsdk:"placement_state"`
+	PlacementBillingNote types.String                     `tfsdk:"placement_billing_note"`
 	Timeouts             timeouts.Value                   `tfsdk:"timeouts"`
 }
 
@@ -111,10 +113,17 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 			"`jsonencode({ resource_group = \"rg\", private_cluster = false })` for `aks` or " +
 			"`jsonencode({ private_network_id = \"...\" })` for `kapsule`. Sent under the key named after " +
 			"`provider_name` (`aks`, `eks`, `gke`, `ovh_mks`, `kapsule`, `ankracloud_k8s`, `uks`). Compared as JSON, " +
-			"so formatting does not matter. Changing it forces replacement.",
+			"so formatting does not matter. " +
+			"For `ankracloud_k8s`, `control_plane` picks the control-plane tier: `production` (three replicas with an etcd " +
+			"quorum, the default when unset) or `development` (one replica, no control-plane fee, not for production), " +
+			"for example `jsonencode({ control_plane = \"development\" })`. It cannot be combined with `dev_cluster`. " +
+			"Changing only `control_plane` of an `ankracloud_k8s` cluster changes the tier in place; moving from " +
+			"`production` to `development` lowers the control plane's availability, and the plan warns about it. A " +
+			"platform that cannot change the tier in place fails the apply and replaces nothing. Any other change forces " +
+			"replacement.",
 		Optional:      true,
 		CustomType:    jsontypes.NormalizedType{},
-		PlanModifiers: []planmodifier.String{clusterReplaceString()},
+		PlanModifiers: []planmodifier.String{managedProviderOptionsModifier{}},
 		Validators:    []validator.String{managedProviderOptionsValidator{}},
 	}
 	attributes["node_pools"] = schema.MapNestedAttribute{
@@ -173,6 +182,20 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 		Computed: true,
 		Default:  booldefault.StaticBool(false),
 	}
+	attributes["placement_state"] = schema.StringAttribute{
+		MarkdownDescription: "For `ankracloud_k8s`, how far the control plane is from the placement its tier requires, " +
+			"refreshed on every read: `placed`, `pending_spread` (the region is adding room; until then the replicas may " +
+			"share a physical machine) or `spreading` (the replicas are being moved apart while the API keeps serving). " +
+			"Nothing is asked of you. Null for other providers.",
+		Computed:      true,
+		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+	}
+	attributes["placement_billing_note"] = schema.StringAttribute{
+		MarkdownDescription: "For `ankracloud_k8s`, set while a production control plane's placement is pending: it is " +
+			"charged at the development price until it is `placed`. Null otherwise.",
+		Computed:      true,
+		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+	}
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A managed Kubernetes cluster that the provider (DigitalOcean DOKS, UpCloud UKS, GKE, AKS, " +
 			"EKS, OVHcloud MKS, Scaleway Kapsule or Ankra Cloud Kubernetes) builds and Ankra connects. The " +
@@ -193,12 +216,19 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 // cluster needs at least one node pool.
 func (clusterResource *managedClusterResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
 	var provider, credentialID types.String
+	var providerOptions jsontypes.Normalized
 	var nodePools types.Map
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("provider_name"), &provider)...)
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("credential_id"), &credentialID)...)
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("provider_options"), &providerOptions)...)
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("node_pools"), &nodePools)...)
 	if response.Diagnostics.HasError() {
 		return
+	}
+	options := managedProviderOptionsObject(providerOptions.StringValue)
+	if _, hasTier := options[managedControlPlaneOptionKey]; hasTier && managedControlPlaneTier(options) == "" {
+		response.Diagnostics.AddAttributeError(path.Root("provider_options"), "control_plane with dev_cluster",
+			"A dev cluster is one server with no control-plane tier; remove control_plane or dev_cluster.")
 	}
 	if !nodePools.IsNull() && !nodePools.IsUnknown() && len(nodePools.Elements()) == 0 {
 		response.Diagnostics.AddAttributeError(path.Root("node_pools"), "No node pools",
@@ -252,19 +282,25 @@ func (clusterResource *managedClusterResource) Create(ctx context.Context, reque
 		return
 	}
 
-	clusterID, err := apiClient.CreateManagedCluster(ctx, createRequest)
+	created, err := apiClient.CreateManagedCluster(ctx, createRequest)
 	if err != nil {
 		response.Diagnostics.AddError("Unable to create managed cluster", err.Error())
 		return
 	}
+	addManagedClusterWarnings(created.Warnings, &response.Diagnostics)
+	clusterID := created.ClusterID
 	plan.ID = types.StringValue(clusterID)
 	plan.ClusterID = types.StringValue(clusterID)
-	plan.State = types.StringUnknown()
-	plan.Kind = types.StringUnknown()
+	// Known values only: state written here is what Terraform keeps when
+	// the wait below fails, and it must hold no unknowns.
+	plan.State = types.StringNull()
+	plan.Kind = types.StringNull()
 	plan.ProjectID = optionalString(apiClient.ScopeProjectID())
 	if plan.DestroyMode.IsUnknown() || plan.DestroyMode.IsNull() {
 		plan.DestroyMode = types.StringValue(client.ManagedDestroyModeDeleteProviderCluster)
 	}
+	placementState, placementBillingNote := plan.PlacementState, plan.PlacementBillingNote
+	plan.PlacementState, plan.PlacementBillingNote = types.StringNull(), types.StringNull()
 	plannedPools := maps.Clone(plan.NodePools)
 	for name, fields := range plan.NodePools {
 		settleUnknownPoolFields(&fields, poolCounts[name])
@@ -282,6 +318,8 @@ func (clusterResource *managedClusterResource) Create(ctx context.Context, reque
 	}
 	applyClusterIdentity(&plan.State, &plan.Kind, &plan.ProjectID, apiClient, cluster)
 	clusterResource.refreshPools(ctx, apiClient, &plan, plannedPools)
+	plan.PlacementState, plan.PlacementBillingNote = placementState, placementBillingNote
+	settleManagedPlacement(ctx, apiClient, &plan)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
@@ -345,7 +383,9 @@ func applyPoolListing(model *managedClusterModel, pools []client.ManagedNodePool
 }
 
 // settleManagedCluster waits for the provider to build the cluster, and for
-// the agent too when asked, or reads it once when the wait is off.
+// the agent too when asked, or reads it once when the wait is off. A create
+// the provider refused, or one whose setup stopped at a failed operation,
+// ends the wait at once: neither recovers by waiting.
 func settleManagedCluster(ctx context.Context, apiClient *client.Client, clusterID string, waitForReady, waitForAgent types.Bool, createTimeout timeoutFunc, diagnostics *diag.Diagnostics) *client.Cluster {
 	if !waitForReady.ValueBool() {
 		cluster, err := apiClient.GetClusterByID(ctx, clusterID)
@@ -388,6 +428,15 @@ func settleManagedCluster(ctx context.Context, apiClient *client.Client, cluster
 				diagnostics.AddError("Cluster did not become ready",
 					fmt.Sprintf("Managed cluster %s entered state %q while waiting for %v.", clusterID, cluster.State, readyStates))
 				return nil
+			case cluster.LatestStepError != nil && strings.HasPrefix(cluster.LatestStepError.Message, client.ManagedCreateRefusalPrefix):
+				diagnostics.AddError("The provider refused the cluster",
+					fmt.Sprintf("Managed cluster %s was not created: step %q failed with %q. The platform does not retry a "+
+						"refusal. Change what the provider refused (a plan, a zone, a quota) and apply again: Terraform "+
+						"replaces the refused cluster.", clusterID, cluster.LatestStepError.StepName, cluster.LatestStepError.Message))
+				return nil
+			case cluster.SetupStopped != nil:
+				diagnostics.AddError("Cluster create stopped", managedSetupStoppedDetail(clusterID, cluster.SetupStopped))
+				return nil
 			case cluster.LatestStepError != nil:
 				key := cluster.LatestStepError.StepName + "\x00" + cluster.LatestStepError.Message
 				if key != stepErrorKey {
@@ -412,6 +461,18 @@ func settleManagedCluster(ctx context.Context, apiClient *client.Client, cluster
 		case <-time.After(managedWaitPollInterval):
 		}
 	}
+}
+
+// managedSetupStoppedDetail explains a create whose setup stopped at a failed
+// operation.
+func managedSetupStoppedDetail(clusterID string, stopped *client.ClusterSetupStopped) string {
+	cause := "it recorded no error"
+	if stopped.ErrorExcerpt != nil && *stopped.ErrorExcerpt != "" {
+		cause = *stopped.ErrorExcerpt
+	}
+	return fmt.Sprintf("The create of managed cluster %s ended %s at operation %s: %s. Fix the cause and apply again: "+
+		"Terraform replaces the cluster. `ankra cluster operations list` shows the operation.",
+		clusterID, stopped.Status, stopped.ExecutionID, cause)
 }
 
 func (clusterResource *managedClusterResource) Read(ctx context.Context, request resource.ReadRequest, response *resource.ReadResponse) {
@@ -450,14 +511,18 @@ func (clusterResource *managedClusterResource) Read(ctx context.Context, request
 	}
 	marker, _ := request.Private.GetKey(ctx, clusterImportedKey)
 	applyPoolListing(&state, pools, len(marker) > 0)
+	readManagedPlacement(ctx, apiClient, &state)
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
-// Update adds the pools a new key names, applies node_count and autoscaling
-// changes, and deletes the pools whose key was removed, in that order so the
-// cluster never drops to zero pools on a rename. Right after an import, the
-// pools the configuration does not list are released rather than deleted.
+// Update changes an Ankra Cloud Kubernetes control-plane tier when
+// provider_options.control_plane alone changed, then adds the pools a new key
+// names, applies node_count and autoscaling changes, and deletes the pools
+// whose key was removed, in that order so the cluster never drops to zero
+// pools on a rename. Right after an import, the configured options are
+// adopted without a tier change and the pools the configuration does not list
+// are released rather than deleted.
 func (clusterResource *managedClusterResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	apiClient := clusterResource.requireClient(&response.Diagnostics)
 	if apiClient == nil {
@@ -475,6 +540,14 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 	provider := state.Provider.ValueString()
 	clusterID := state.ClusterID.ValueString()
 
+	if !isAdopting {
+		if !changeManagedControlPlane(ctx, apiClient, provider, clusterID, state.ProviderOptions, plan.ProviderOptions, &response.Diagnostics) {
+			return
+		}
+		// Recorded now, so a pool step failing below does not send the tier
+		// change again on the next apply.
+		response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root("provider_options"), plan.ProviderOptions)...)
+	}
 	for _, name := range sortedPoolNames(plan.NodePools) {
 		if _, exists := state.NodePools[name]; exists {
 			continue
@@ -532,6 +605,7 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 					plan.DestroyMode = state.DestroyMode
 				}
 				clusterResource.refreshPools(ctx, apiClient, &plan, plan.NodePools)
+				settleManagedPlacement(ctx, apiClient, &plan)
 				response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 				response.Diagnostics.AddError("Removed node pools were kept", fmt.Sprintf(
 					"Pool %q is not ready yet, so %s was not deleted: deleting it first would leave its workloads with "+
@@ -559,6 +633,7 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 		plan.DestroyMode = state.DestroyMode
 	}
 	clusterResource.refreshPools(ctx, apiClient, &plan, plannedPools)
+	settleManagedPlacement(ctx, apiClient, &plan)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(clearClusterImported(ctx, response.Private)...)
 }

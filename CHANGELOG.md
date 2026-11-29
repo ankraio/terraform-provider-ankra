@@ -7,7 +7,13 @@ FEATURES:
 
 ENHANCEMENTS:
 
+* resource/ankra_managed_cluster: for `ankracloud_k8s`, `provider_options.control_plane` is documented (`production`, the default, or `development`), and changing only `control_plane` changes the tier in place through the platform's control-plane route instead of replacing the cluster. Moving from `production` to `development` warns at plan time and confirms the availability reduction. A platform without the route fails the apply and replaces nothing. New computed `placement_state` and `placement_billing_note` show a control plane whose placement is pending and the price it is charged meanwhile. Warnings the create answers with (for example `credit_runway_short`) become Terraform warnings. Needs an Ankra platform with the managed control-plane route.
+* resource/ankra_pipeline_merge_train: `auto_admit`, `auto_admit_criterion`, `infrastructure_recovery` and `trusted_head_run`, each optional and kept at the platform's value when unset. An update sends only the settings that changed. `trusted_head_run` set to `true` against a platform that does not offer it fails the apply.
 * resource/ankra_security_disposition: `scope = "namespace"` covers a vulnerability in every workload of the occurrence's namespace on its cluster, so an accepted risk in your own application keeps holding across rollouts and image rebuilds. A `workload` disposition created from a Deployment's pods now pins the Deployment rather than its ReplicaSet, so it survives rollouts. Needs an Ankra platform with ankraio/cluster#6395.
+
+BUG FIXES:
+
+* resource/ankra_managed_cluster: a create the provider refused ("Refused by the provider"), or one whose setup stopped at a failed operation, now fails at once and names the cause instead of waiting out the create timeout.
 
 ## 0.5.0 (2026-11-08)
 
