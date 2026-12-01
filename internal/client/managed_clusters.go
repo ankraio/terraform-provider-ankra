@@ -23,6 +23,10 @@ const (
 	ManagedProviderEKS           = "eks"
 	ManagedProviderKapsule       = "kapsule"
 	ManagedProviderAnkraCloudK8s = "ankracloud_k8s"
+	// ManagedProviderTransIP is TransIP Kubernetes, behind the platform's
+	// transip_provider feature flag: every route answers 404 for an
+	// organisation without it.
+	ManagedProviderTransIP = "transip"
 )
 
 // ManagedProviders lists every managed Kubernetes provider the platform
@@ -30,6 +34,7 @@ const (
 var ManagedProviders = []string{
 	ManagedProviderDOKS, ManagedProviderUKS, ManagedProviderGKE, ManagedProviderOVHMKS,
 	ManagedProviderAKS, ManagedProviderEKS, ManagedProviderKapsule, ManagedProviderAnkraCloudK8s,
+	ManagedProviderTransIP,
 }
 
 // ManagedClusterProviderReadyStates are the cluster states in which a
@@ -44,8 +49,9 @@ var ManagedClusterOnlineStates = []string{"online", "running"}
 
 // ManagedNodePoolLabelKeys is the node label each managed provider stamps
 // with the name of the pool a node belongs to (cluster enginekit
-// clusterengine.managedNodePoolLabelKeys). UKS and OVH MKS have none Ankra
-// knows, so their pools' nodes cannot be found.
+// clusterengine.managedNodePoolLabelKeys). UKS, OVH MKS and TransIP have
+// none Ankra knows (TransIP documents no node label that names a node's
+// pool), so their pools' nodes cannot be found.
 var ManagedNodePoolLabelKeys = map[string]string{
 	ManagedProviderGKE:           "cloud.google.com/gke-nodepool",
 	ManagedProviderEKS:           "eks.amazonaws.com/nodegroup",
@@ -143,8 +149,8 @@ type ManagedNodePool struct {
 
 // ManagedClusterCreate is the POST /api/v1/clusters/managed/{provider} body.
 // ProviderOptions is the provider's own option object (aks, eks, gke,
-// ovh_mks, kapsule, ankracloud_k8s, uks); it is sent under the key named
-// after the provider, which is how the platform reads it.
+// ovh_mks, kapsule, ankracloud_k8s, uks; TransIP has none); it is sent under
+// the key named after the provider, which is how the platform reads it.
 type ManagedClusterCreate struct {
 	Name                 string                  `json:"name"`
 	Description          *string                 `json:"description,omitempty"`
