@@ -28,9 +28,11 @@ import (
 )
 
 var (
-	_ resource.Resource                = (*clusterBastionAllowedIPsResource)(nil)
-	_ resource.ResourceWithConfigure   = (*clusterBastionAllowedIPsResource)(nil)
-	_ resource.ResourceWithImportState = (*clusterBastionAllowedIPsResource)(nil)
+	_ resource.Resource                   = (*clusterBastionAllowedIPsResource)(nil)
+	_ resource.ResourceWithConfigure      = (*clusterBastionAllowedIPsResource)(nil)
+	_ resource.ResourceWithImportState    = (*clusterBastionAllowedIPsResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*clusterBastionAllowedIPsResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*clusterBastionAllowedIPsResource)(nil)
 )
 
 // clusterBastionAllowedIPsMaximum is the platform's bound on the list: every
@@ -49,11 +51,12 @@ const defaultBastionAllowedIPsClearTimeout = 10 * time.Minute
 var bastionAllowedIPsPollInterval = 10 * time.Second
 
 type clusterBastionAllowedIPsModel struct {
-	ID          types.String   `tfsdk:"id"`
-	ClusterID   types.String   `tfsdk:"cluster_id"`
-	ClusterKind types.String   `tfsdk:"cluster_kind"`
-	CIDRs       types.Set      `tfsdk:"cidrs"`
-	Timeouts    timeouts.Value `tfsdk:"timeouts"`
+	ID            types.String   `tfsdk:"id"`
+	ClusterID     types.String   `tfsdk:"cluster_id"`
+	ClusterKind   types.String   `tfsdk:"cluster_kind"`
+	CIDRs         types.Set      `tfsdk:"cidrs"`
+	SSHRestricted types.Bool     `tfsdk:"ssh_restricted"`
+	Timeouts      timeouts.Value `tfsdk:"timeouts"`
 }
 
 // NewClusterBastionAllowedIPsResource returns the
@@ -70,9 +73,11 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Schema(ctx context.C
 	response.Schema = schema.Schema{
 		MarkdownDescription: "The IPv4 sources allowed to reach a cluster's bastion over SSH, on Hetzner, OVHcloud, UpCloud and " +
 			"DigitalOcean clusters. The platform's own addresses are always allowed as well. Without this resource (or with an " +
-			"empty `cidrs`), the bastion accepts SSH from any source, key-only. The platform applies a change to the bastion in the " +
-			"background, so the apply returns once the list is stored. A list changed outside Terraform shows as drift. Destroying " +
-			"the resource clears the list, which opens the bastion to every source again, and waits (up to the `delete` timeout, " +
+			"empty `cidrs` and no `ssh_restricted`), the bastion accepts SSH from any source, key-only. An empty `cidrs` with " +
+			"`ssh_restricted = true` restricts the bastion to the platform and the private networks, with no address of your own. " +
+			"The platform applies a change to the bastion in the background, so the apply returns once it is stored. A list or a " +
+			"restriction changed outside Terraform shows as drift. Destroying the resource clears the list and lifts the " +
+			"restriction, which opens the bastion to every source again, and waits (up to the `delete` timeout, " +
 			"default 10 minutes) until the platform has applied that to the bastion, so destroying the cluster in the same run does " +
 			"not race it. Declare at most one per cluster. " +
 			"Needs an Ankra platform from 2026-10-18 or later. AWS and Ankra Cloud clusters set their list with " +
@@ -87,11 +92,23 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Schema(ctx context.C
 			},
 			"cidrs": schema.SetAttribute{
 				MarkdownDescription: fmt.Sprintf("IPv4 CIDRs allowed to reach the bastion over SSH, at most %d, written in canonical form "+
-					"(`203.0.113.7/32` for one address, host bits zero). IPv6 and `0.0.0.0/0` are refused; an empty set clears the list.",
+					"(`203.0.113.7/32` for one address, host bits zero). IPv6 and `0.0.0.0/0` are refused; an empty set clears the list, "+
+					"which opens the bastion to every source unless `ssh_restricted` is `true`.",
 					clusterBastionAllowedIPsMaximum),
 				Required:    true,
 				ElementType: types.StringType,
 				Validators:  []validator.Set{clusterBastionAllowedIPsValidator{}},
+			},
+			"ssh_restricted": schema.BoolAttribute{
+				MarkdownDescription: "Whether the bastion drops SSH from every source other than the platform, the private networks and " +
+					"`cidrs`. Set it to `true` with an empty `cidrs` to restrict the bastion to the platform and the private networks, " +
+					"with no address of your own. A `cidrs` with entries restricts the bastion on its own, so `false` beside one is " +
+					"refused at plan time. Unset, it follows `cidrs`: `true` when `cidrs` has entries, `false` when it is empty, which " +
+					"leaves the bastion open. It reads back what the platform stores, so a bastion opened or restricted outside " +
+					"Terraform shows as drift. Setting it to `true` needs an Ankra platform that knows the setting: on an older one " +
+					"an empty list opens the bastion, so the apply fails there before it writes anything.",
+				Optional: true,
+				Computed: true,
 			},
 		},
 		Blocks: map[string]schema.Block{
@@ -105,8 +122,9 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Create(ctx context.C
 	if apiClient == nil {
 		return
 	}
-	var plan clusterBastionAllowedIPsModel
+	var plan, config clusterBastionAllowedIPsModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.Config.Get(ctx, &config)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -121,16 +139,22 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Create(ctx context.C
 	}
 	// Read first: a platform that cannot read the list back could not
 	// detect drift either, so refuse before writing anything.
-	if _, err := apiClient.GetBastionAllowedIPs(ctx, lane, clusterID); err != nil {
+	stored, err := apiClient.GetBastionAllowedIPs(ctx, lane, clusterID)
+	if err != nil {
 		response.Diagnostics.AddError("Unable to read the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, clusterID))
 		return
 	}
-	if _, err := apiClient.SetBastionAllowedIPs(ctx, lane, clusterID, cidrs); err != nil {
+	if !clusterBastionSSHRestrictedOffered(config.SSHRestricted, stored, clusterID, &response.Diagnostics) {
+		return
+	}
+	written, err := apiClient.SetBastionAllowedIPs(ctx, lane, clusterID, cidrs, boolPointer(config.SSHRestricted))
+	if err != nil {
 		response.Diagnostics.AddError("Unable to set the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, clusterID))
 		return
 	}
 	plan.ID = plan.ClusterID
 	plan.ClusterKind = types.StringValue(lane)
+	plan.SSHRestricted = clusterBastionSSHRestrictedWritten(config.SSHRestricted, written, cidrs, clusterID, &response.Diagnostics)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
@@ -172,15 +196,19 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Read(ctx context.Con
 		response.Diagnostics.AddError("Unable to read the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, clusterID))
 		return
 	}
-	if !allowedIPs.Configured {
+	sshRestricted := clusterBastionSSHRestricted(allowedIPs.BastionSSHRestricted, allowedIPs.BastionAllowedIPs)
+	if !allowedIPs.Configured && !sshRestricted.ValueBool() {
 		// Never set on this bastion (for example a bastion rebuilt since):
-		// the list this resource stored is gone, so plan to set it again.
+		// the list this resource stored is gone, so plan to set it again. A
+		// bastion restricted with no list ever stored (one created that way)
+		// does hold a posture, and is read as an empty list.
 		removeWhenTargetChanged(ctx, apiClient, response)
 		return
 	}
 	state.ID = state.ClusterID
 	state.ClusterKind = types.StringValue(lane)
 	state.CIDRs = clusterBastionAllowedIPsSet(allowedIPs.BastionAllowedIPs)
+	state.SSHRestricted = sshRestricted
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
@@ -190,9 +218,10 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Update(ctx context.C
 	if apiClient == nil {
 		return
 	}
-	var plan, state clusterBastionAllowedIPsModel
+	var plan, state, config clusterBastionAllowedIPsModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	response.Diagnostics.Append(request.Config.Get(ctx, &config)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -200,16 +229,30 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Update(ctx context.C
 	if response.Diagnostics.HasError() {
 		return
 	}
-	if _, err := apiClient.SetBastionAllowedIPs(ctx, state.ClusterKind.ValueString(), state.ClusterID.ValueString(), cidrs); err != nil {
-		response.Diagnostics.AddError("Unable to set the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, state.ClusterID.ValueString()))
+	lane, clusterID := state.ClusterKind.ValueString(), state.ClusterID.ValueString()
+	if config.SSHRestricted.ValueBool() {
+		stored, err := apiClient.GetBastionAllowedIPs(ctx, lane, clusterID)
+		if err != nil {
+			response.Diagnostics.AddError("Unable to read the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, clusterID))
+			return
+		}
+		if !clusterBastionSSHRestrictedOffered(config.SSHRestricted, stored, clusterID, &response.Diagnostics) {
+			return
+		}
+	}
+	written, err := apiClient.SetBastionAllowedIPs(ctx, lane, clusterID, cidrs, boolPointer(config.SSHRestricted))
+	if err != nil {
+		response.Diagnostics.AddError("Unable to set the bastion SSH allowlist", clusterBastionAllowedIPsErrorText(err, clusterID))
 		return
 	}
 	plan.ID = state.ID
 	plan.ClusterKind = state.ClusterKind
+	plan.SSHRestricted = clusterBastionSSHRestrictedWritten(config.SSHRestricted, written, cidrs, clusterID, &response.Diagnostics)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
-// Delete clears the list, which opens the bastion to every source again, and
+// Delete clears the list and sends no restriction, which opens the bastion to
+// every source again, also one that was restricted without a list, and
 // waits for the operation applying that to settle: a destroy of the whole
 // configuration deletes the cluster right after, which would otherwise race
 // the bastion update still in flight.
@@ -228,7 +271,7 @@ func (allowedIPsResource *clusterBastionAllowedIPsResource) Delete(ctx context.C
 		return
 	}
 	clusterID := state.ClusterID.ValueString()
-	written, err := apiClient.SetBastionAllowedIPs(ctx, state.ClusterKind.ValueString(), clusterID, []string{})
+	written, err := apiClient.SetBastionAllowedIPs(ctx, state.ClusterKind.ValueString(), clusterID, []string{}, nil)
 	if err != nil {
 		if deletedWhenNotFound(ctx, err, apiClient, request.Private, &response.Diagnostics) || response.Diagnostics.HasError() {
 			return
@@ -275,6 +318,55 @@ func awaitBastionAllowedIPsOperation(ctx context.Context, apiClient *client.Clie
 	}
 }
 
+// ValidateConfig refuses at plan time the one pair the platform refuses: a
+// list with entries beside ssh_restricted = false.
+func (allowedIPsResource *clusterBastionAllowedIPsResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
+	var cidrs types.Set
+	var sshRestricted types.Bool
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("cidrs"), &cidrs)...)
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("ssh_restricted"), &sshRestricted)...)
+	if response.Diagnostics.HasError() || cidrs.IsUnknown() || sshRestricted.IsNull() || sshRestricted.IsUnknown() {
+		return
+	}
+	if !sshRestricted.ValueBool() && len(cidrs.Elements()) > 0 {
+		response.Diagnostics.AddAttributeError(path.Root("ssh_restricted"), "Bastion with an allowlist is restricted",
+			"`ssh_restricted` is false but `cidrs` lists sources. A bastion with a list accepts SSH from those sources only, "+
+				"so the platform refuses the two together. Remove `ssh_restricted` (or set it to true) to keep the list, or set "+
+				"`cidrs` to an empty set to open the bastion to every source.")
+	}
+}
+
+// ModifyPlan plans ssh_restricted when the configuration leaves it unset: it
+// then follows the list, as on the platform, where entries restrict and an
+// empty list is open. That makes a bastion restricted or opened outside
+// Terraform a planned change. State written before the attribute existed
+// holds no value; while nothing else changes it is left alone, so upgrading
+// the provider plans no change, and the next read records it.
+func (allowedIPsResource *clusterBastionAllowedIPsResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.Plan.Raw.IsNull() {
+		return
+	}
+	var configured types.Bool
+	var cidrs types.Set
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("ssh_restricted"), &configured)...)
+	response.Diagnostics.Append(request.Plan.GetAttribute(ctx, path.Root("cidrs"), &cidrs)...)
+	if response.Diagnostics.HasError() || !configured.IsNull() {
+		return
+	}
+	if !request.State.Raw.IsNull() && request.Plan.Raw.Equal(request.State.Raw) {
+		var recorded types.Bool
+		response.Diagnostics.Append(request.State.GetAttribute(ctx, path.Root("ssh_restricted"), &recorded)...)
+		if response.Diagnostics.HasError() || recorded.IsNull() {
+			return
+		}
+	}
+	planned := types.BoolUnknown()
+	if !cidrs.IsUnknown() {
+		planned = types.BoolValue(len(cidrs.Elements()) > 0)
+	}
+	response.Diagnostics.Append(response.Plan.SetAttribute(ctx, path.Root("ssh_restricted"), planned)...)
+}
+
 // ImportState imports by cluster id; the read resolves the cluster's kind.
 func (allowedIPsResource *clusterBastionAllowedIPsResource) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	clusterSettingsImportClusterID(ctx, request, response)
@@ -313,6 +405,48 @@ func clusterBastionAllowedIPsErrorText(err error, clusterID string) string {
 		return err.Error() + "\n\nReading the bastion SSH allowlist needs an Ankra platform from 2026-10-18 or later."
 	}
 	return clusterSettingsErrorText(err, clusterID)
+}
+
+// clusterBastionSSHRestricted is the posture the platform holds: the one it
+// reports, or, on a platform that does not report one, what the list alone
+// means there (entries restrict, an empty list is open).
+func clusterBastionSSHRestricted(reported *bool, cidrs []string) types.Bool {
+	if reported != nil {
+		return types.BoolValue(*reported)
+	}
+	return types.BoolValue(len(cidrs) > 0)
+}
+
+// clusterBastionSSHRestrictedOffered refuses, before anything is written,
+// ssh_restricted = true on a platform whose read does not report the
+// posture: such a platform ignores the member, and an empty list opens the
+// bastion there.
+func clusterBastionSSHRestrictedOffered(configured types.Bool, stored *client.BastionAllowedIPs, clusterID string, diagnostics *diag.Diagnostics) bool {
+	if !configured.ValueBool() || stored.BastionSSHRestricted != nil {
+		return true
+	}
+	diagnostics.AddAttributeError(path.Root("ssh_restricted"), "Platform cannot restrict a bastion without a list",
+		fmt.Sprintf("`ssh_restricted = true` was not applied to cluster %s: this Ankra platform does not report whether a bastion is "+
+			"restricted, so it predates the setting and would ignore it. An empty `cidrs` opens the bastion to every source there. "+
+			"Nothing was written. Upgrade the platform, or remove `ssh_restricted` and list the sources in `cidrs`.", clusterID))
+	return false
+}
+
+// clusterBastionSSHRestrictedWritten is the posture after a write, for state.
+// A write that asked for ssh_restricted = true and was not answered with it
+// is an error: the platform stored the list without the restriction.
+func clusterBastionSSHRestrictedWritten(configured types.Bool, written *client.BastionAllowedIPsWrite, cidrs []string, clusterID string, diagnostics *diag.Diagnostics) types.Bool {
+	sshRestricted := clusterBastionSSHRestricted(written.BastionSSHRestricted, cidrs)
+	if configured.ValueBool() && (written.BastionSSHRestricted == nil || !*written.BastionSSHRestricted) {
+		posture := "accepts SSH from every source"
+		if sshRestricted.ValueBool() {
+			posture = "is restricted to the listed sources only"
+		}
+		diagnostics.AddAttributeError(path.Root("ssh_restricted"), "Platform did not restrict the bastion",
+			fmt.Sprintf("The platform stored the list of cluster %s but did not answer `ssh_restricted = true`, so the bastion now %s. "+
+				"Upgrade the platform, or remove `ssh_restricted` and list the sources in `cidrs`.", clusterID, posture))
+	}
+	return sshRestricted
 }
 
 func clusterBastionAllowedIPsFromSet(ctx context.Context, cidrs types.Set, diagnostics *diag.Diagnostics) []string {
