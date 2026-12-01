@@ -64,6 +64,19 @@ var ManagedNodePoolLabelKeys = map[string]string{
 // ManagedClusterFailureStates end a managed cluster wait with an error.
 var ManagedClusterFailureStates = []string{"deprovisioning", "stopped"}
 
+// ManagedCreateRefusalPrefix starts the step error of a managed create the
+// provider refused (cluster enginekit/managedk8s createrefusal.go). A refusal
+// is final: the platform does not retry it.
+const ManagedCreateRefusalPrefix = "Refused by the provider"
+
+// Control-plane tiers of an Ankra Cloud Kubernetes cluster
+// (AnkraCloudK8sClusterOptions.control_plane). A cluster created without one
+// gets production.
+const (
+	ManagedControlPlaneDevelopment = "development"
+	ManagedControlPlaneProduction  = "production"
+)
+
 // managedProviderDeleteIsExplicit reports whether a provider's bare DELETE is
 // only a disconnect. For Kapsule and Ankra Cloud Kubernetes the provider
 // cluster is deleted through POST .../delete-provider-cluster instead.
@@ -173,9 +186,19 @@ func (request ManagedClusterCreate) MarshalJSON() ([]byte, error) {
 	return json.Marshal(members)
 }
 
-type managedClusterCreated struct {
-	ClusterID string `json:"cluster_id"`
-	Name      string `json:"name"`
+// ManagedClusterWarning is one warning of a managed create or tier change,
+// for example credit_runway_short when the account's credit runs out soon at
+// what it runs with the new cluster. New codes may be added.
+type ManagedClusterWarning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// ManagedClusterCreated is the platform's answer to a managed create.
+type ManagedClusterCreated struct {
+	ClusterID string                  `json:"cluster_id"`
+	Name      string                  `json:"name"`
+	Warnings  []ManagedClusterWarning `json:"warnings"`
 }
 
 type managedNodePoolListEnvelope struct {
@@ -191,16 +214,71 @@ func managedClusterPath(provider, clusterID string) string {
 }
 
 // CreateManagedCluster creates a managed Kubernetes cluster at the provider
-// and returns its Ankra cluster id.
-func (client *Client) CreateManagedCluster(ctx context.Context, request ManagedClusterCreate) (string, error) {
-	var created managedClusterCreated
+// and returns its Ankra cluster id with the create's warnings.
+func (client *Client) CreateManagedCluster(ctx context.Context, request ManagedClusterCreate) (*ManagedClusterCreated, error) {
+	var created ManagedClusterCreated
 	if err := client.doRequest(ctx, http.MethodPost, managedClusterPath(request.Provider, ""), request, &created); err != nil {
-		return "", err
+		return nil, err
 	}
 	if created.ClusterID == "" {
-		return "", fmt.Errorf("the platform did not return a cluster_id for the %s cluster", request.Provider)
+		return nil, fmt.Errorf("the platform did not return a cluster_id for the %s cluster", request.Provider)
 	}
-	return created.ClusterID, nil
+	return &created, nil
+}
+
+// ManagedControlPlanePlacement is how far an Ankra Cloud Kubernetes control
+// plane is from the placement its tier requires: placed, pending_spread or
+// spreading. BillingNote is set while a production control plane's
+// placement is pending and it is charged at the development price.
+type ManagedControlPlanePlacement struct {
+	State       string   `json:"state"`
+	Reasons     []string `json:"reasons"`
+	BillingNote *string  `json:"billing_note"`
+}
+
+// ManagedClusterStatus is the part of GET .../status the provider reads.
+// Placement is nil for every provider but ankracloud_k8s, and from a
+// platform that does not report it yet.
+type ManagedClusterStatus struct {
+	Status    string                        `json:"status"`
+	Placement *ManagedControlPlanePlacement `json:"placement"`
+}
+
+// GetManagedClusterStatus reads a managed cluster's provider status. A
+// cluster that no longer exists is a NotFound APIError.
+func (client *Client) GetManagedClusterStatus(ctx context.Context, provider, clusterID string) (*ManagedClusterStatus, error) {
+	var status ManagedClusterStatus
+	if err := client.doRequest(ctx, http.MethodGet, managedClusterPath(provider, clusterID)+"/status", nil, &status); err != nil {
+		return nil, err
+	}
+	return &status, nil
+}
+
+// ManagedControlPlaneChange is the POST .../control-plane body. Moving a
+// production control plane to development lowers its availability and is
+// refused unless ConfirmAvailabilityReduction is true.
+type ManagedControlPlaneChange struct {
+	Tier                         string `json:"tier"`
+	ConfirmAvailabilityReduction bool   `json:"confirm_availability_reduction"`
+}
+
+// ManagedControlPlaneChanged is the platform's acceptance of a tier change.
+// The change itself runs as OperationID.
+type ManagedControlPlaneChanged struct {
+	OperationID *string                 `json:"operation_id"`
+	Warnings    []ManagedClusterWarning `json:"warnings"`
+}
+
+// ChangeManagedControlPlane moves an existing cluster's control plane to
+// another tier in place. A platform without the route answers 404 like a
+// missing cluster does, so a caller tells the two apart by reading the
+// cluster.
+func (client *Client) ChangeManagedControlPlane(ctx context.Context, provider, clusterID string, request ManagedControlPlaneChange) (*ManagedControlPlaneChanged, error) {
+	var changed ManagedControlPlaneChanged
+	if err := client.doRequest(ctx, http.MethodPost, managedClusterPath(provider, clusterID)+"/control-plane", request, &changed); err != nil {
+		return nil, err
+	}
+	return &changed, nil
 }
 
 // Managed cluster destroy modes.

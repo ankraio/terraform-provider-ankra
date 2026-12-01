@@ -39,6 +39,11 @@ import (
 //   - a TransIP pool that names no zone is placed in the cluster's location
 //     on create, and on a later add in the zone the cluster's pools share
 //     (400 when they share none); TransIP reports no root volume;
+//   - a managed create answers the configured warnings; the managed status
+//     reports the configured control-plane placement; POST .../control-plane
+//     refuses production to development without
+//     confirm_availability_reduction, and answers 404 like a platform
+//     without the route when controlPlaneRouteMissing is set;
 //   - the playground status keeps answering 200 for a destroyed environment,
 //     with phase "deprovisioning" and then "removed"; resizing from or to the
 //     trial is a 400.
@@ -67,6 +72,20 @@ type lanesFake struct {
 	// managedStepErrorReads holds every managed cluster created from now on
 	// in "creating" with a failed step for that many listing reads.
 	managedStepErrorReads int
+	// managedStepError replaces the failed step those reads report, and
+	// managedSetupStopped, when set, is reported with it as setup_stopped.
+	managedStepError    map[string]any
+	managedSetupStopped map[string]any
+	// createWarnings is the warnings list a managed create answers.
+	createWarnings []any
+	// placement is the control-plane placement the managed status reports;
+	// nil omits it, as a platform that predates it does.
+	placement map[string]any
+	// controlPlaneChanges records every POST .../control-plane body.
+	controlPlaneChanges []map[string]any
+	// controlPlaneRouteMissing answers POST .../control-plane with the 404
+	// of a platform that has no such route.
+	controlPlaneRouteMissing bool
 	// volumeConsentRequired makes a deprovision without
 	// accept_volume_data_loss=true answer 409, as the platform does for a
 	// cluster that still holds volumes the delete would remove.
@@ -92,6 +111,9 @@ type lanesFakeCluster struct {
 	// with a failed step for that many listing reads.
 	stepError      map[string]any
 	stepErrorReads int
+	setupStopped   map[string]any
+	// tier is the control-plane tier an ankracloud_k8s cluster has.
+	tier string
 }
 
 const lanesFakeProjectHeader = "X-Ankra-Project-Id"
@@ -119,6 +141,9 @@ func newLanesFake(t *testing.T) *lanesFake {
 				cluster.stepErrorReads--
 				row["state"] = "creating"
 				row["latest_step_error"] = cluster.stepError
+				if cluster.setupStopped != nil {
+					row["setup_stopped"] = cluster.setupStopped
+				}
 			}
 			rows = append(rows, row)
 			if cluster.state == "deprovisioning" {
@@ -509,6 +534,14 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 		cluster.project = request.Header.Get(lanesFakeProjectHeader)
 		cluster.stepErrorReads = fake.managedStepErrorReads
 		cluster.stepError = map[string]any{"step_name": "create_cluster", "message": "quota exceeded for instances"}
+		if fake.managedStepError != nil {
+			cluster.stepError = fake.managedStepError
+		}
+		cluster.setupStopped = fake.managedSetupStopped
+		cluster.tier = "production"
+		if options, ok := body[provider].(map[string]any); ok && options["control_plane"] != nil {
+			cluster.tier = fmt.Sprint(options["control_plane"])
+		}
 		placement := lanesFakeProviderPlacement
 		if provider == "transip" {
 			placement = lanesFakeTransIPPlacement(body["location"])
@@ -518,7 +551,42 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 			pool, _ := rawPool.(map[string]any)
 			cluster.pools[fmt.Sprint(pool["name"])] = poolRow(pool, placement)
 		}
-		writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": cluster.id, "name": cluster.name, "provenance": map[string]any{}})
+		created := map[string]any{"cluster_id": cluster.id, "name": cluster.name, "provenance": "created"}
+		if fake.createWarnings != nil {
+			created["warnings"] = fake.createWarnings
+		}
+		writeJSON(t, writer, http.StatusOK, created)
+	})
+	fake.handle("GET /api/v1/clusters/managed/{provider}/{id}/status", func(writer http.ResponseWriter, request *http.Request) {
+		found := managedCluster(writer, request)
+		if found == nil {
+			return
+		}
+		status := map[string]any{"cluster_id": found.id, "provider_cluster_id": "provider-" + found.id, "status": "running",
+			"node_pools": []any{}, "endpoint": nil, "version": nil, "cni": nil, "ownership": "created"}
+		if fake.placement != nil {
+			status["placement"] = fake.placement
+		}
+		writeJSON(t, writer, http.StatusOK, status)
+	})
+	fake.handle("POST /api/v1/clusters/managed/{provider}/{id}/control-plane", func(writer http.ResponseWriter, request *http.Request) {
+		if fake.controlPlaneRouteMissing {
+			writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Not Found"})
+			return
+		}
+		found := managedCluster(writer, request)
+		if found == nil {
+			return
+		}
+		var body map[string]any
+		decodeJSON(t, request, &body)
+		fake.controlPlaneChanges = append(fake.controlPlaneChanges, body)
+		if found.tier == "production" && body["tier"] == "development" && body["confirm_availability_reduction"] != true {
+			writeJSON(t, writer, http.StatusBadRequest, map[string]any{"detail": "Moving to development needs confirm_availability_reduction"})
+			return
+		}
+		found.tier = fmt.Sprint(body["tier"])
+		writeJSON(t, writer, http.StatusAccepted, map[string]any{"operation_id": "22222222-0000-0000-0000-000000000002", "warnings": []any{}})
 	})
 	deleteCluster := func(writer http.ResponseWriter, request *http.Request) {
 		found := managedCluster(writer, request)
