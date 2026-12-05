@@ -57,10 +57,16 @@ defaults:
     TF_PLUGIN_CACHE_DIR: "/workspace/.ci-cache/terraform-plugins"
 permissions:
   contents: "write"
+# Only the release reads repo_git: it looks the version's release up and
+# GoReleaser creates it, with its tag, in this repository. That needs
+# contents: write here and nowhere else. Without permissions the token would
+# be contents: read (cluster#7317) and the release would be refused.
 credentials:
   - name: "github-app-ankraio"
     from: "git"
     as: "repo_git"
+    permissions:
+      contents: "write"
 secrets:
   - name: "gpg_private_key"
     from: "org_variable"
