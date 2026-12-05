@@ -61,6 +61,8 @@ permissions:
 # GoReleaser creates it, with its tag, in this repository. That needs
 # contents: write here and nowhere else. Without permissions the token would
 # be contents: read (cluster#7317) and the release would be refused.
+# Protected: the scope takes effect once an administrator approves the
+# definition that declares it.
 credentials:
   - name: "github-app-ankraio"
     from: "git"
