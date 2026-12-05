@@ -432,7 +432,7 @@ func lanesFakeTransIPPlacement(zone any) map[string]any {
 // lanesFakePoolLabelKeys mirrors the provider pool labels Ankra knows.
 var lanesFakePoolLabelKeys = map[string]string{
 	"doks": "doks.digitalocean.com/node-pool", "aks": "kubernetes.azure.com/agentpool",
-	"kapsule": "k8s.scaleway.com/pool-name",
+	"kapsule": "k8s.scaleway.com/pool-name", "transip": "ankra.cloud/node-group",
 }
 
 func sortedGroupNames(groups map[string]map[string]any) []string {

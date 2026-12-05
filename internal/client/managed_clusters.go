@@ -49,9 +49,10 @@ var ManagedClusterOnlineStates = []string{"online", "running"}
 
 // ManagedNodePoolLabelKeys is the node label each managed provider stamps
 // with the name of the pool a node belongs to (cluster enginekit
-// clusterengine.managedNodePoolLabelKeys). UKS, OVH MKS and TransIP have
-// none Ankra knows (TransIP documents no node label that names a node's
-// pool), so their pools' nodes cannot be found.
+// clusterengine.managedNodePoolLabelKeys). TransIP stamps none of its own, so
+// Ankra labels every TransIP pool it creates with ankra.cloud/node-group
+// (ankraio/cluster#7415). UKS and OVH MKS have none Ankra knows, so their
+// pools' nodes cannot be found.
 var ManagedNodePoolLabelKeys = map[string]string{
 	ManagedProviderGKE:           "cloud.google.com/gke-nodepool",
 	ManagedProviderEKS:           "eks.amazonaws.com/nodegroup",
@@ -59,6 +60,7 @@ var ManagedNodePoolLabelKeys = map[string]string{
 	ManagedProviderDOKS:          "doks.digitalocean.com/node-pool",
 	ManagedProviderKapsule:       "k8s.scaleway.com/pool-name",
 	ManagedProviderAnkraCloudK8s: "kubernetes.ankra.cloud/node-pool",
+	ManagedProviderTransIP:       "ankra.cloud/node-group",
 }
 
 // ManagedClusterFailureStates end a managed cluster wait with an error.

@@ -50,6 +50,7 @@ resource "ankra_managed_cluster" "transip" {
 	}
 	initial := config(3, "")
 	grown := config(4, `    edge = { size = "node-k2", zone = "rtm0" }`)
+	renamed := config(4, `    gateway = { size = "node-k2", zone = "rtm0" }`)
 	const address = "ankra_managed_cluster.transip"
 
 	var clusterID string
@@ -117,6 +118,17 @@ resource "ankra_managed_cluster" "transip" {
 			{
 				Config:   grown,
 				PlanOnly: true,
+			},
+			{
+				// A renamed pool key deletes the old pool only once the new
+				// pool's nodes, found by the label Ankra puts on every TransIP
+				// pool, are Ready.
+				PreConfig: func() { fake.events = nil },
+				Config:    renamed,
+				Check: lanesCheck(func() error {
+					return lanesExpect("pool order", fake.events,
+						[]string{"add pool gateway", "nodes gateway ready=False", "nodes gateway ready=True", "delete pool edge"})
+				}),
 			},
 		},
 		CheckDestroy: func(*terraform.State) error {
