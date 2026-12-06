@@ -1,3 +1,9 @@
+## 0.7.0 (Unreleased)
+
+ENHANCEMENTS:
+
+* resource/ankra_managed_cluster: for `transip`, renaming a `node_pools` key now deletes the old pool once the new pool's nodes are Ready, as on the other providers, instead of keeping it and failing the apply. Ankra labels every TransIP pool it creates with `ankra.cloud/node-group`, and the provider finds the new pool's nodes by that label. Needs an Ankra platform with ankraio/cluster#7415; on an older one the new pool's nodes carry no such label, so the apply waits out the `update` timeout, keeps the old pool and fails as before.
+
 ## 0.6.0 (2026-12-01)
 
 FEATURES:
