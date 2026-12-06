@@ -31,6 +31,16 @@ type Cluster struct {
 	// SetupStopped names the operation the setup of a cluster Ankra builds
 	// stopped at; nil while the setup is progressing or once it succeeded.
 	SetupStopped *ClusterSetupStopped `json:"setup_stopped,omitempty"`
+	// DeletedAt is set on a cluster the platform has deleted. A deleted
+	// cluster is soft-deleted and never purged, and a listing filtered by
+	// cluster_id still returns it (state "stopped"), so a row is only a
+	// cluster that exists while this is empty.
+	DeletedAt *string `json:"deleted_at,omitempty"`
+}
+
+// IsDeleted reports whether the row is a cluster the platform has deleted.
+func (cluster Cluster) IsDeleted() bool {
+	return cluster.DeletedAt != nil && *cluster.DeletedAt != ""
 }
 
 // ClusterSetupStopped is the failed, critical or cancelled operation a
@@ -89,7 +99,11 @@ func (client *Client) ListClusters(ctx context.Context) ([]Cluster, error) {
 		if err != nil {
 			return nil, err
 		}
-		clusters = append(clusters, response.Result...)
+		for _, cluster := range response.Result {
+			if !cluster.IsDeleted() {
+				clusters = append(clusters, cluster)
+			}
+		}
 
 		if isLastClusterPage(page, len(response.Result), response.Pagination) {
 			return clusters, nil
@@ -110,7 +124,11 @@ func isLastClusterPage(page int, rowsOnPage int, pagination Pagination) bool {
 
 // GetClusterByID returns the cluster with the given id, or (nil, nil) when it
 // no longer exists. The platform filters server-side, so this costs one row
-// rather than a full listing of the organisation's estate.
+// rather than a full listing of the organisation's estate. For a cluster_id
+// filter the platform also returns a deleted cluster, so a deleted row reads
+// as gone here: otherwise a destroy waits out its timeout for a cluster that
+// is already deleted, and a cluster deleted outside Terraform reads as
+// present.
 func (client *Client) GetClusterByID(ctx context.Context, clusterID string) (*Cluster, error) {
 	if clusterID == "" {
 		return nil, nil
@@ -125,7 +143,7 @@ func (client *Client) GetClusterByID(ctx context.Context, clusterID string) (*Cl
 		return nil, err
 	}
 	for index := range response.Result {
-		if response.Result[index].ID == clusterID {
+		if response.Result[index].ID == clusterID && !response.Result[index].IsDeleted() {
 			return &response.Result[index], nil
 		}
 	}
@@ -148,7 +166,7 @@ func (client *Client) GetClusterByName(ctx context.Context, clusterName string) 
 		return nil, err
 	}
 	for index := range response.Result {
-		if response.Result[index].Name == clusterName {
+		if response.Result[index].Name == clusterName && !response.Result[index].IsDeleted() {
 			return &response.Result[index], nil
 		}
 	}

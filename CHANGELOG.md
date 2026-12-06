@@ -4,6 +4,10 @@ ENHANCEMENTS:
 
 * resource/ankra_managed_cluster: for `transip`, renaming a `node_pools` key now deletes the old pool once the new pool's nodes are Ready, as on the other providers, instead of keeping it and failing the apply. Ankra labels every TransIP pool it creates with `ankra.cloud/node-group`, and the provider finds the new pool's nodes by that label. Needs an Ankra platform with ankraio/cluster#7415; on an older one the new pool's nodes carry no such label, so the apply waits out the `update` timeout, keeps the old pool and fails as before.
 
+BUG FIXES:
+
+* every cluster resource: `terraform destroy` now returns once the platform has deleted the cluster, instead of waiting out the whole `delete` timeout and failing with "Cluster was not deprovisioned in time". The platform keeps a deleted cluster, state `stopped` with `deleted_at` set, and still returns it when asked for that cluster by id; the provider read that row as a cluster that still existed. For the same reason a cluster deleted outside Terraform now plans to be created again instead of reading as present.
+
 ## 0.6.0 (2026-12-01)
 
 FEATURES:
