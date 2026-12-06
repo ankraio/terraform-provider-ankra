@@ -189,7 +189,7 @@ resource %q "test" {
 				// Deleted outside Terraform: the next apply recreates it.
 				PreConfig: func() {
 					for id := range fake.clusters {
-						delete(fake.clusters, id)
+						fake.retire(id)
 					}
 				},
 				Config: config("second"),

@@ -133,7 +133,7 @@ resource "ankra_node_group" "extra" {
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
-				PreConfig:          func() { delete(fake.clusters, cluster.id) },
+				PreConfig:          func() { fake.retire(cluster.id) },
 				Config:             config,
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,

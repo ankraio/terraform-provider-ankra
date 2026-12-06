@@ -23,6 +23,9 @@ import (
 //     that is still taken, including by a cluster being deprovisioned;
 //   - deprovision answers 200 and leaves the cluster listed as
 //     "deprovisioning" for one more read; 404 when the cluster is unknown;
+//   - a deleted cluster stays soft-deleted, as the platform keeps it: the
+//     listing filtered by cluster_id still returns it, state "stopped" with
+//     deleted_at, and the unfiltered listing leaves it out (ankra-qqrhgm);
 //   - an instance-type resize leaves the group's nodes "updating" for two
 //     node-listing reads; a new managed pool's Kubernetes nodes report
 //     NotReady for one read;
@@ -50,7 +53,10 @@ import (
 type lanesFake struct {
 	*routeFake
 	clusters map[string]*lanesFakeCluster
-	created  int
+	// deleted holds the clusters the platform has deleted: retire moves a
+	// cluster here, and only a listing filtered by its id still returns it.
+	deleted map[string]*lanesFakeCluster
+	created int
 
 	createBodies     map[string][]map[string]any
 	deprovisionQuery []string
@@ -122,6 +128,7 @@ func newLanesFake(t *testing.T) *lanesFake {
 	fake := &lanesFake{
 		routeFake:       newRouteFake(t),
 		clusters:        map[string]*lanesFakeCluster{},
+		deleted:         map[string]*lanesFakeCluster{},
 		createBodies:    map[string][]map[string]any{},
 		nodeGroupBodies: map[string]map[string]any{},
 		rollReads:       map[string]int{},
@@ -149,9 +156,15 @@ func newLanesFake(t *testing.T) *lanesFake {
 			if cluster.state == "deprovisioning" {
 				cluster.deprovisionReads--
 				if cluster.deprovisionReads < 0 {
-					delete(fake.clusters, id)
+					fake.retire(id)
 				}
 			}
+		}
+		if gone := fake.deleted[wanted]; wanted != "" && gone != nil && fake.visible(gone, request) {
+			rows = append(rows, map[string]any{
+				"id": gone.id, "name": gone.name, "kind": gone.kind, "state": "stopped",
+				"deleted_at": "2026-12-06T05:13:12.521969Z",
+			})
 		}
 		writeJSON(t, writer, http.StatusOK, map[string]any{
 			"result":     rows,
@@ -219,6 +232,15 @@ func newLanesFake(t *testing.T) *lanesFake {
 func (fake *lanesFake) visible(cluster *lanesFakeCluster, request *http.Request) bool {
 	project := request.Header.Get(lanesFakeProjectHeader)
 	return project == "" || cluster.project == "" || cluster.project == project
+}
+
+// retire deletes a cluster the way the platform does: the row stays,
+// soft-deleted, and a listing filtered by its id still returns it.
+func (fake *lanesFake) retire(id string) {
+	if cluster := fake.clusters[id]; cluster != nil {
+		fake.deleted[id] = cluster
+		delete(fake.clusters, id)
+	}
 }
 
 func (fake *lanesFake) nameTaken(name string) bool {
