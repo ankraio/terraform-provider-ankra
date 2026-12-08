@@ -58,6 +58,7 @@ type digitalOceanClusterResourceModel struct {
 	ForceDestroy          types.Bool     `tfsdk:"force_destroy"`
 	WaitForReady          types.Bool     `tfsdk:"wait_for_ready"`
 	Timeouts              timeouts.Value `tfsdk:"timeouts"`
+	clusterUpdateChannelModel
 }
 
 // NewDigitalOceanClusterResource returns a new ankra_digitalocean_cluster resource.
@@ -136,11 +137,19 @@ func (digitalOceanResource *digitalOceanClusterResource) Create(ctx context.Cont
 	plan.State = types.StringUnknown()
 	plan.Kind = types.StringUnknown()
 	plan.ProjectID = optionalString(digitalOceanResource.client.ScopeProjectID())
+	plan.KubernetesRecommendedVersion = types.StringNull()
 
 	// Persist the id before waiting. A wait that times out must not lose the
 	// cluster the platform already started building.
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(trackScope(ctx, digitalOceanResource.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	plan.applyAfterCreate(ctx, updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean,
+		clusterID: plan.ClusterID.ValueString()}, response.Private, &response.Diagnostics)
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -186,17 +195,28 @@ func (digitalOceanResource *digitalOceanClusterResource) Read(ctx context.Contex
 		state.Name = types.StringValue(cluster.Name)
 	}
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, digitalOceanResource.client, cluster)
+	state.refresh(ctx, updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean, clusterID: cluster.ID},
+		request.Private, response.Private, &response.Diagnostics)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, digitalOceanResource.client, response.Private)...)
 }
 
 // Update carries through the arguments that can change in place: force_destroy
-// and wait_for_ready affect future operations rather than the running cluster.
-// Every provisioning argument carries RequiresReplace, so it forces a replace.
+// and wait_for_ready affect future operations rather than the running cluster,
+// and a changed kubernetes_update_channel is stored on the platform. Every
+// provisioning argument carries RequiresReplace, so it forces a replace.
 func (digitalOceanResource *digitalOceanClusterResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	var plan digitalOceanClusterResourceModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
+		return
+	}
+	target := updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean,
+		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
