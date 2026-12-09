@@ -53,6 +53,7 @@ type laneClusterCommonModel struct {
 	ForceDestroy      types.Bool     `tfsdk:"force_destroy"`
 	WaitForReady      types.Bool     `tfsdk:"wait_for_ready"`
 	Timeouts          timeouts.Value `tfsdk:"timeouts"`
+	clusterUpdateChannelModel
 }
 
 // laneClusterAttributes are the schema attributes behind
@@ -82,7 +83,7 @@ func laneClusterAttributes(laneDisplayName string) map[string]schema.Attribute {
 	attributes["include_dns"] = defaultedReplaceBool("Delegate a DNS subzone to the cluster and wire external-dns into the networking stack.", true)
 	attributes["force_destroy"] = laneForceDestroyAttribute(laneDisplayName)
 	attributes["wait_for_ready"] = waitForReadyAttribute()
-	return attributes
+	return addUpdateChannelAttributes(attributes)
 }
 
 // laneForceDestroyAttribute is the deprovisioning force flag of the lanes in
@@ -170,11 +171,19 @@ func (laneResource *laneClusterResource[Model]) Create(ctx context.Context, requ
 	common.State = types.StringUnknown()
 	common.Kind = types.StringUnknown()
 	common.ProjectID = optionalString(apiClient.ScopeProjectID())
+	common.KubernetesRecommendedVersion = types.StringNull()
 
 	// Persist the id before waiting. A wait that times out must not lose the
 	// cluster the platform already started building.
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	common.applyAfterCreate(ctx, updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane,
+		clusterID: created.ClusterID}, response.Private, &response.Diagnostics)
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -215,22 +224,34 @@ func (laneResource *laneClusterResource[Model]) Read(ctx context.Context, reques
 		common.Name = types.StringValue(cluster.Name)
 	}
 	applyClusterIdentity(&common.State, &common.Kind, &common.ProjectID, apiClient, cluster)
+	common.refresh(ctx, updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane, clusterID: cluster.ID},
+		request.Private, response.Private, &response.Diagnostics)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 // Update carries through the arguments that can change in place
 // (force_destroy, wait_for_ready, accept_volume_data_loss: they affect future
-// operations rather than the running cluster), and adopts the configured
+// operations rather than the running cluster), stores a changed
+// kubernetes_update_channel, and adopts the configured
 // creation arguments right after an import. Any other change to a creation
 // argument replaces the cluster, so it never reaches here.
 func (laneResource *laneClusterResource[Model]) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	if laneResource.requireClient(&response.Diagnostics) == nil {
+	apiClient := laneResource.requireClient(&response.Diagnostics)
+	if apiClient == nil {
 		return
 	}
 	var plan Model
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
+		return
+	}
+	common := laneResource.definition.common(&plan)
+	target := updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane, clusterID: laneClusterID(common)}
+	if !applyUpdateChannelChange(ctx, target, request, response, &common.clusterUpdateChannelModel) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)

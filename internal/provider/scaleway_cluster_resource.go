@@ -66,6 +66,7 @@ type scalewayClusterResourceModel struct {
 	ForceDestroy          types.Bool     `tfsdk:"force_destroy"`
 	WaitForReady          types.Bool     `tfsdk:"wait_for_ready"`
 	Timeouts              timeouts.Value `tfsdk:"timeouts"`
+	clusterUpdateChannelModel
 }
 
 // NewScalewayClusterResource returns a new ankra_scaleway_cluster resource.
@@ -153,11 +154,19 @@ func (scalewayResource *scalewayClusterResource) Create(ctx context.Context, req
 	plan.State = types.StringUnknown()
 	plan.Kind = types.StringUnknown()
 	plan.ProjectID = optionalString(scalewayResource.client.ScopeProjectID())
+	plan.KubernetesRecommendedVersion = types.StringNull()
 
 	// Persist the id before waiting. A wait that times out must not lose the
 	// cluster the platform already started building.
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(trackScope(ctx, scalewayResource.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	plan.applyAfterCreate(ctx, updateChannelTarget{apiClient: scalewayResource.client, lane: client.LaneScaleway,
+		clusterID: plan.ClusterID.ValueString()}, response.Private, &response.Diagnostics)
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -203,17 +212,28 @@ func (scalewayResource *scalewayClusterResource) Read(ctx context.Context, reque
 		state.Name = types.StringValue(cluster.Name)
 	}
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, scalewayResource.client, cluster)
+	state.refresh(ctx, updateChannelTarget{apiClient: scalewayResource.client, lane: client.LaneScaleway, clusterID: cluster.ID},
+		request.Private, response.Private, &response.Diagnostics)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, scalewayResource.client, response.Private)...)
 }
 
 // Update carries through the arguments that can change in place: force_destroy
-// and wait_for_ready affect future operations rather than the running cluster.
-// Every provisioning argument carries RequiresReplace, so it forces a replace.
+// and wait_for_ready affect future operations rather than the running cluster,
+// and a changed kubernetes_update_channel is stored on the platform. Every
+// provisioning argument carries RequiresReplace, so it forces a replace.
 func (scalewayResource *scalewayClusterResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	var plan scalewayClusterResourceModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
+		return
+	}
+	target := updateChannelTarget{apiClient: scalewayResource.client, lane: client.LaneScaleway,
+		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)

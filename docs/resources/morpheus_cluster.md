@@ -61,6 +61,7 @@ resource "ankra_morpheus_cluster" "example" {
 - `force_destroy` (Boolean) Send `force=true` when deprovisioning, which makes the platform tear down the cluster's HPE Morpheus resources without its usual guards. Defaults to `false`, the guarded delete path. Changing this only affects a future destroy, so it never replaces the cluster.
 - `include_dns` (Boolean) Delegate a DNS subzone to the cluster and wire external-dns into the networking stack.
 - `include_networking` (Boolean) Install the Ankra networking stack (Traefik and cert-manager) for ingress.
+- `kubernetes_update_channel` (String) Kubernetes update channel of the cluster: `stable` (recommends the catalogue's default minor once a release is 14 days old), `fast` (any supported minor once a release is 3 days old) or `candidate` (the newest catalogue version at once). The channel decides which version the platform recommends; setting it starts no upgrade. Changes in place. Unset, Terraform does not manage the channel, and removing it from the configuration leaves the platform's channel as it is. Needs the organisation's `kubernetes_update_channels` flag: while it is off the platform answers 404, a create keeps the new cluster and warns, and the next apply that sets the channel fails.
 - `kubernetes_version` (String) Kubernetes version. Defaults to the platform's stable version when unset; `data.ankra_kubernetes_versions` lists the supported ones.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 - `virtual_image_id` (Number) Morpheus virtual image id. Unset uses the layout's image.
@@ -72,6 +73,7 @@ resource "ankra_morpheus_cluster" "example" {
 - `cluster_id` (String) Identifier assigned to the cluster by the Ankra platform.
 - `id` (String) Identifier of the cluster (mirrors `cluster_id`).
 - `kind` (String) Cluster kind the platform reports (for example `hetzner`, `imported`).
+- `kubernetes_recommended_version` (String) The Kubernetes version the cluster's update channel recommends now, read from the platform's upgrade recommendation. Null when `kubernetes_update_channel` is unset, when the cluster is up to date, or when nothing newer is eligible on its channel.
 - `project_id` (String) ID of the project the cluster belongs to: the provider's `project_id`, resolved to an ID when it is a slug, since the platform shows a cluster only in its own project. Null when the provider sets no `project_id`. Moving a cluster to another project is not managed here; after a move the cluster is no longer visible in this project.
 - `state` (String) Lifecycle state the platform reports for the cluster, refreshed on every read (for example `creating`, `running`, `stopped`).
 
