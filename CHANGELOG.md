@@ -6,6 +6,7 @@ ENHANCEMENTS:
 
 BUG FIXES:
 
+* resource/ankra_alert_rule: the example rule fires. It watched `resource_type = "node"` with a `status` condition on `DiskPressure`, a pairing Ankra's rule evaluator has no case for, so an alert copied from it was created and never fired. The example is now a cluster rule that fires when any node is not ready (`metric_threshold` on `nodes_not_ready`, `threshold_value = 0`), and the descriptions of `resource_type`, `cluster_resource_types`, `condition_type`, `condition_operator`, `condition_value` and `threshold_value` list the values each takes. Ankra platforms with ankraio/cluster#7692 refuse such a condition on create and update with the reason, so an apply fails instead of storing an alert that never fires.
 * every cluster resource: `terraform destroy` now returns once the platform has deleted the cluster, instead of waiting out the whole `delete` timeout and failing with "Cluster was not deprovisioned in time". The platform keeps a deleted cluster, state `stopped` with `deleted_at` set, and still returns it when asked for that cluster by id; the provider read that row as a cluster that still existed. For the same reason a cluster deleted outside Terraform now plans to be created again instead of reading as present.
 
 ## 0.6.0 (2026-12-01)
