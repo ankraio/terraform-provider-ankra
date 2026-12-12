@@ -5,8 +5,10 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 const (
@@ -241,4 +243,99 @@ func (client *Client) SetRegistryRetention(ctx context.Context, request Registry
 		return retention, envelope.HarborApplyError, err
 	}
 	return envelope.Retention, envelope.HarborApplyError, nil
+}
+
+// registryImagesPageSize is the largest page the platform serves.
+const registryImagesPageSize = 100
+
+// RegistryImageScan is the summary of an image's vulnerability scan. The
+// counts are the scan's only when HasSummary is true: otherwise the platform
+// answers zeros because nothing was counted, not because nothing was found.
+type RegistryImageScan struct {
+	Status         string           `json:"status"`
+	HasSummary     bool             `json:"has_summary"`
+	Severity       *string          `json:"severity"`
+	Total          int64            `json:"total"`
+	Fixable        int64            `json:"fixable"`
+	SeverityCounts map[string]int64 `json:"severity_counts"`
+	CompletedAt    *string          `json:"completed_at"`
+}
+
+// RegistryImage is one image of a registry repository. Scan is nil when the
+// registry holds no scan of it, PulledAt when nobody has pulled it.
+type RegistryImage struct {
+	Digest    string             `json:"digest"`
+	Tags      []string           `json:"tags"`
+	SizeBytes int64              `json:"size_bytes"`
+	PushedAt  string             `json:"pushed_at"`
+	PulledAt  *string            `json:"pulled_at"`
+	Scan      *RegistryImageScan `json:"scan"`
+}
+
+type registryImagePage struct {
+	Project    string          `json:"project"`
+	Repository string          `json:"repository"`
+	Path       string          `json:"path"`
+	Images     []RegistryImage `json:"images"`
+	NextCursor *string         `json:"next_cursor"`
+}
+
+// RegistryImageList is a repository's images, newest push first. HasMore
+// reports that the listing stopped at the caller's maximum with more to read.
+type RegistryImageList struct {
+	Project    string
+	Repository string
+	Path       string
+	Images     []RegistryImage
+	HasMore    bool
+}
+
+// ListRegistryImages lists the images of one repository of a registry
+// project, reading page after page until the repository is read whole or
+// maximumImages (0 for no maximum) are held. The platform answers 404 for a
+// repository the project does not hold and 422 for a project the registry
+// cannot show; both are returned as they are, never as an empty list.
+//
+// The platform pages by number, so a push while the pages are read moves an
+// image onto the next page as well; the second copy is dropped.
+func (client *Client) ListRegistryImages(ctx context.Context, project, repository string, maximumImages int) (*RegistryImageList, error) {
+	imagesPath := registryProjectsPath + "/" + url.PathEscape(project) + "/images"
+	list := &RegistryImageList{Images: []RegistryImage{}}
+	seenDigests := map[string]bool{}
+	seenCursors := map[string]bool{}
+	cursor := ""
+	for {
+		query := url.Values{"repository": {repository}, "limit": {strconv.Itoa(registryImagesPageSize)}}
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		var page registryImagePage
+		if err := client.doRequest(ctx, http.MethodGet, imagesPath+"?"+query.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		list.Project, list.Repository, list.Path = page.Project, page.Repository, page.Path
+		for _, image := range page.Images {
+			if seenDigests[image.Digest] {
+				continue
+			}
+			if maximumImages > 0 && len(list.Images) == maximumImages {
+				list.HasMore = true
+				return list, nil
+			}
+			seenDigests[image.Digest] = true
+			list.Images = append(list.Images, image)
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			return list, nil
+		}
+		if maximumImages > 0 && len(list.Images) == maximumImages {
+			list.HasMore = true
+			return list, nil
+		}
+		if seenCursors[*page.NextCursor] {
+			return nil, fmt.Errorf("listing the images of %s: the platform answered the cursor %q twice", repository, *page.NextCursor)
+		}
+		seenCursors[*page.NextCursor] = true
+		cursor = *page.NextCursor
+	}
 }
