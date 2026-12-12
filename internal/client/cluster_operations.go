@@ -222,27 +222,42 @@ func (client *Client) SetK3sDisabledComponents(ctx context.Context, lane, cluste
 }
 
 type upcloudLoadBalancerPlan struct {
-	LoadBalancerPlan *string `json:"load_balancer_plan"`
-	LoadBalancers    []struct {
+	LoadBalancerPlan      *string `json:"load_balancer_plan"`
+	LoadBalancersObserved bool    `json:"load_balancers_observed"`
+	ObservationError      *string `json:"observation_error"`
+	LoadBalancers         []struct {
 		Plan    string `json:"plan"`
 		Ingress bool   `json:"ingress"`
 	} `json:"load_balancers"`
 }
 
-// GetUpcloudObservedIngressPlans reads the plans of the cluster's ingress
+// UpcloudObservedLoadBalancers is what UpCloud reports about an UpCloud
+// cluster's ingress load balancers. IsObserved is false when the platform
+// could not look, for example when the cluster's credential cannot be
+// resolved; ObservationError then says why, and Plans says nothing.
+type UpcloudObservedLoadBalancers struct {
+	IsObserved       bool
+	ObservationError string
+	Plans            []string
+}
+
+// GetUpcloudObservedLoadBalancers reads the plans of the cluster's ingress
 // load balancers as UpCloud reports them, for a cluster with no plan recorded.
-func (client *Client) GetUpcloudObservedIngressPlans(ctx context.Context, clusterID string) ([]string, error) {
+func (client *Client) GetUpcloudObservedLoadBalancers(ctx context.Context, clusterID string) (*UpcloudObservedLoadBalancers, error) {
 	var view upcloudLoadBalancerPlan
 	if requestError := client.doRequest(ctx, http.MethodGet, clusterLanePath(LaneUpCloud, clusterID, "/load-balancer-plan"), nil, &view); requestError != nil {
 		return nil, requestError
 	}
-	var plans []string
+	observed := &UpcloudObservedLoadBalancers{IsObserved: view.LoadBalancersObserved}
+	if view.ObservationError != nil {
+		observed.ObservationError = *view.ObservationError
+	}
 	for _, loadBalancer := range view.LoadBalancers {
-		if loadBalancer.Ingress && !slices.Contains(plans, loadBalancer.Plan) {
-			plans = append(plans, loadBalancer.Plan)
+		if loadBalancer.Ingress && !slices.Contains(observed.Plans, loadBalancer.Plan) {
+			observed.Plans = append(observed.Plans, loadBalancer.Plan)
 		}
 	}
-	return plans, nil
+	return observed, nil
 }
 
 // GetUpcloudLoadBalancerPlan reads the plan recorded for an UpCloud

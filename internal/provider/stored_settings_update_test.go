@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // concurrentChange is one resource whose stored setting changes after the
@@ -216,4 +217,52 @@ resource "ankra_upcloud_cluster_settings" "prod" {
 			testConcurrentChange(t, build(newClusterOperationsFake(t)))
 		})
 	}
+}
+
+func TestAccUpcloudLoadBalancerPlanFollowsWhatUpCloudRuns(t *testing.T) {
+	config := func(fake *clusterOperationsFake) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_upcloud_cluster_settings" "prod" {
+  cluster_id         = %q
+  load_balancer_plan = "production-small"
+}
+`, operationsFakeUpcloudID)
+	}
+	noWrites := func(fake *clusterOperationsFake) func(*terraform.State) error {
+		return func(*terraform.State) error {
+			if fake.loadBalancerWrites != 0 {
+				return fmt.Errorf("a refused plan was written %d times", fake.loadBalancerWrites)
+			}
+			return nil
+		}
+	}
+	t.Run("another plan runs", func(t *testing.T) {
+		fake := newClusterOperationsFake(t)
+		fake.observedPlans = []string{"development"}
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{Config: config(fake), ExpectError: regexp.MustCompile(`(?s)Stored settings differ.*\["development"\] -> \["production-small"\]`)},
+				{PreConfig: func() {
+					if fake.loadBalancerWrites != 0 {
+						t.Errorf("a refused create wrote %d times", fake.loadBalancerWrites)
+					}
+				}, ResourceName: "ankra_upcloud_cluster_settings.prod", ImportState: true, ImportStateId: operationsFakeUpcloudID,
+					ImportStatePersist: true, Config: config(fake)},
+				{Config: config(fake), ExpectError: regexp.MustCompile(`(?s)UpCloud runs another load balancer plan.*"development"`)},
+				{Config: fake.providerBlock(), Check: noWrites(fake)},
+			},
+		})
+	})
+	t.Run("the platform cannot look", func(t *testing.T) {
+		fake := newClusterOperationsFake(t)
+		fake.observationError = "the cluster's UpCloud credential cannot be resolved"
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{Config: config(fake), ExpectError: regexp.MustCompile(`(?s)Unable to see the cluster's load balancers.*credential\s+cannot\s+be\s+resolved`)},
+				{Config: fake.providerBlock(), Check: noWrites(fake)},
+			},
+		})
+	})
 }

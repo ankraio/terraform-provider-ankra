@@ -215,7 +215,8 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 		}
 	} else {
 		if isExpectationsChanged && storedExpectations != nil && state.OperatingExpectations == nil &&
-			refuseCreateOverStoredSettings(diagnostics, "operating expectations for environment "+environmentID, importCommand,
+			refuseCreateOverStoredSettings(diagnostics, "operating expectations for environment "+environmentID,
+				"terraform state rm <address>, then "+importCommand,
 				operatingExpectationsChanges(storedExpectations, plan.OperatingExpectations)) {
 			return false
 		}

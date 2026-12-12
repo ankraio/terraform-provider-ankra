@@ -44,6 +44,10 @@ type clusterOperationsFake struct {
 	environmentWrites  int
 	retentionWrites    int
 	loadBalancerWrites int
+	// observedPlans are the plans of the ingress load balancers UpCloud
+	// runs; observationError, when set, means the platform could not look.
+	observedPlans    []string
+	observationError string
 }
 
 func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
@@ -156,8 +160,18 @@ func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
 		writeJSON(t, writer, http.StatusOK, map[string]any{"k3s_disabled_components": fake.k3sComponents, "resource_ids": []string{}, "control_plane_count": 3, "applies": "rolling"})
 	})
 	fake.handle("GET /api/v1/clusters/upcloud/{cluster_id}/load-balancer-plan", func(writer http.ResponseWriter, _ *http.Request) {
-		writeJSON(t, writer, http.StatusOK, map[string]any{"load_balancer_plan": fake.loadBalancer, "managed": true, "load_balancers_observed": false,
-			"load_balancers": nil, "observation_error": nil, "available_plans": nil})
+		loadBalancers := []any{}
+		for index, plan := range fake.observedPlans {
+			loadBalancers = append(loadBalancers, map[string]any{"uuid": fmt.Sprintf("lb-%d", index), "name": "ingress", "plan": plan,
+				"operational_state": "running", "ingress": true})
+		}
+		var observationError any
+		if fake.observationError != "" {
+			observationError, loadBalancers = fake.observationError, nil
+		}
+		writeJSON(t, writer, http.StatusOK, map[string]any{"load_balancer_plan": fake.loadBalancer, "managed": true,
+			"load_balancers_observed": fake.observationError == "", "load_balancers": loadBalancers, "observation_error": observationError,
+			"available_plans": nil})
 	})
 	fake.handle("PUT /api/v1/clusters/upcloud/{cluster_id}/load-balancer-plan", func(writer http.ResponseWriter, request *http.Request) {
 		var body map[string]any

@@ -196,9 +196,8 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 			if storedPlan != nil {
 				changes.add("load_balancer_plan", quotedSetting(storedPlan), knownStringSetting(plan.LoadBalancerPlan))
 			} else {
-				observed, observeError := apiClient.GetUpcloudObservedIngressPlans(ctx, clusterID)
-				if observeError != nil {
-					diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(observeError, clusterID))
+				observed, isObserved := upcloudObservedIngressPlans(ctx, apiClient, clusterID, diagnostics)
+				if !isObserved {
 					return false
 				}
 				if len(observed) > 0 {
@@ -221,16 +220,30 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 	if state != nil {
 		storedLoadBalancerPlan, storedGatewayPlan = state.LoadBalancerPlan, state.GatewayPlan
 	}
-	if state != nil && isChanged(plan.LoadBalancerPlan, storedLoadBalancerPlan) && !state.LoadBalancerPlan.IsNull() {
+	if state != nil && isChanged(plan.LoadBalancerPlan, storedLoadBalancerPlan) {
 		current, readError := apiClient.GetUpcloudLoadBalancerPlan(ctx, clusterID)
 		if readError != nil {
 			diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(readError, clusterID))
 			return false
 		}
 		var changed storedSettingChanges
-		changed.add("load_balancer_plan", quotedSetting(current), state.LoadBalancerPlan.String())
+		changed.add("load_balancer_plan", quotedSetting(current), knownStringSetting(state.LoadBalancerPlan))
 		if refuseUpdateOverChangedSettings(diagnostics, "the load balancer plan of cluster "+clusterID, changed) {
 			return false
+		}
+		if current == nil {
+			observed, isObserved := upcloudObservedIngressPlans(ctx, apiClient, clusterID, diagnostics)
+			if !isObserved {
+				return false
+			}
+			planned := plan.LoadBalancerPlan.ValueString()
+			if len(observed) > 0 && (len(observed) != 1 || observed[0] != planned) {
+				diagnostics.AddError("UpCloud runs another load balancer plan",
+					fmt.Sprintf("No load balancer plan is recorded for cluster %s, and UpCloud runs its ingress load balancers on %s, so writing %q "+
+						"would change them while the plan showed no stored value. Set load_balancer_plan to what runs, or change it with "+
+						"ankra cluster upcloud load-balancer-plan set. Nothing was changed.", clusterID, listSetting(observed), planned))
+				return false
+			}
 		}
 	}
 	if isChanged(plan.LoadBalancerPlan, storedLoadBalancerPlan) {
@@ -284,6 +297,29 @@ func (settings *upcloudClusterSettingsResource) Read(ctx context.Context, reques
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
+}
+
+// upcloudObservedIngressPlans reads the plans UpCloud runs the cluster's
+// ingress load balancers on. The second result is false, with an error, when
+// the platform could not look: that is never taken for nothing running.
+func upcloudObservedIngressPlans(ctx context.Context, apiClient *client.Client, clusterID string, diagnostics *diag.Diagnostics) ([]string, bool) {
+	observed, readError := apiClient.GetUpcloudObservedLoadBalancers(ctx, clusterID)
+	if readError != nil {
+		diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(readError, clusterID))
+		return nil, false
+	}
+	if !observed.IsObserved {
+		reason := observed.ObservationError
+		if reason == "" {
+			reason = "the platform gave no reason"
+		}
+		diagnostics.AddError("Unable to see the cluster's load balancers",
+			fmt.Sprintf("No load balancer plan is recorded for cluster %s, and the platform could not look at the load balancers UpCloud "+
+				"runs for it (%s), so writing a plan could change them unseen. Nothing was changed; apply again once the platform can "+
+				"see them.", clusterID, reason))
+		return nil, false
+	}
+	return observed.Plans, true
 }
 
 // Delete leaves every setting as it is: there is no plan to return to, and
