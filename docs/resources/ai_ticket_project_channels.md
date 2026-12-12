@@ -3,12 +3,12 @@
 page_title: "ankra_ai_ticket_project_channels Resource - ankra"
 subcategory: ""
 description: |-
-  The Slack channel and Microsoft Teams conversation one project's AI board threads go to instead of the organisation's (ankra tickets settings projects set). Set at least one. Destroy sends the project's threads back to the organisation's channels. Needs an organisation admin.
+  The Slack channel and Microsoft Teams conversation one project's AI board threads go to instead of the organisation's (ankra tickets settings projects set). Set at least one. Destroy sends the project's threads back to the organisation's channels. Needs an organisation admin. Creating the resource over a project that already has its own channels adopts them when they match and writes nothing, and is refused when they differ: import it first.
 ---
 
 # ankra_ai_ticket_project_channels (Resource)
 
-The Slack channel and Microsoft Teams conversation one project's AI board threads go to instead of the organisation's (`ankra tickets settings projects set`). Set at least one. Destroy sends the project's threads back to the organisation's channels. Needs an organisation admin.
+The Slack channel and Microsoft Teams conversation one project's AI board threads go to instead of the organisation's (`ankra tickets settings projects set`). Set at least one. Destroy sends the project's threads back to the organisation's channels. Needs an organisation admin. Creating the resource over a project that already has its own channels adopts them when they match and writes nothing, and is refused when they differ: import it first.
 
 ## Example Usage
 

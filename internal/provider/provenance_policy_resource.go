@@ -51,7 +51,8 @@ func (policy *provenancePolicyResource) Schema(_ context.Context, _ resource.Sch
 			"they choose none: `off`, `warn` (deploy and file a finding for an image without verified provenance) or `enforce` " +
 			"(refuse such a deploy). There is one per organisation; an application's own mode (`ankra application provenance set`) " +
 			"overrides it. Signing key rotation and revocation stay imperative (`ankra org provenance rotate`, `revoke`). Setting " +
-			"the mode needs `security.manage`. Destroy leaves the mode as it is.",
+			"the mode needs `security.manage`. Destroy leaves the mode as it is. " +
+			"Creating the resource over a mode already set adopts it when it matches and writes nothing, and is refused when it differs: import it first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Always `provenance_policy`.",
@@ -68,17 +69,63 @@ func (policy *provenancePolicyResource) Schema(_ context.Context, _ resource.Sch
 }
 
 func (policy *provenancePolicyResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := policy.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan provenancePolicyModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if policy.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, policy.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
 	}
+	stored, readError := apiClient.GetOrganisationProvenancePolicy(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the provenance policy", readError.Error())
+		return
+	}
+	var changes storedSettingChanges
+	if stored.Mode != nil {
+		changes.add("mode", quotedSetting(stored.Mode), knownStringSetting(plan.Mode))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a default provenance mode for this organisation", "terraform import <address> "+provenancePolicyID,
+		changes) {
+		return
+	}
+	if stored.Mode != nil {
+		plan.ID = types.StringValue(provenancePolicyID)
+	} else if !policy.write(ctx, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (policy *provenancePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan provenancePolicyModel
+	apiClient := policy.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
+	var plan, state provenancePolicyModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	if plan.Mode.Equal(state.Mode) {
+		plan.ID = state.ID
+		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+		return
+	}
+	stored, readError := apiClient.GetOrganisationProvenancePolicy(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the provenance policy", readError.Error())
+		return
+	}
+	var changed storedSettingChanges
+	changed.add("mode", quotedSetting(stored.Mode), knownStringSetting(state.Mode))
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the organisation's default provenance mode", changed) {
+		return
+	}
 	if policy.write(ctx, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}

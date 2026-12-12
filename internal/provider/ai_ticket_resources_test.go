@@ -27,6 +27,7 @@ type aiTicketFake struct {
 	settings        map[string]any
 	settingsPuts    []map[string]any
 	projectChannels map[string]any
+	channelPuts     int
 	connection      map[string]any
 	credentials     []map[string]any
 	notAdmin        bool
@@ -36,7 +37,7 @@ func newAITicketFake(t *testing.T) *aiTicketFake {
 	fake := &aiTicketFake{routeFake: newRouteFake(t), settings: map[string]any{
 		"slack_channel_id": nil, "teams_conversation_id": nil, "reviewer_agent_task_id": nil, "require_agent_review": false,
 		"auto_file_insight_severities": []string{"critical"}, "notify_mode": "all", "notify_min_priority": "low",
-		"notify_source_kinds": []string{}, "notify_event_scope": "all", "notify_cluster_environments": []string{}, "updated_at": nil,
+		"notify_source_kinds": []string{}, "notify_event_scope": "all", "notify_cluster_environments": []string{}, "updated_at": "2026-12-01T00:00:00Z",
 	}}
 	refuse := func(writer http.ResponseWriter) bool {
 		if fake.notAdmin {
@@ -54,6 +55,7 @@ func newAITicketFake(t *testing.T) *aiTicketFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.settingsPuts = append(fake.settingsPuts, body)
+		fake.settings["updated_at"] = "2026-12-12T00:00:00Z"
 		for key, value := range body {
 			fake.settings[key] = value
 		}
@@ -72,6 +74,7 @@ func newAITicketFake(t *testing.T) *aiTicketFake {
 		}
 		var body map[string]any
 		decodeJSON(t, request, &body)
+		fake.channelPuts++
 		fake.projectChannels = map[string]any{
 			"project_id": request.PathValue("project_id"), "project_name": "web", "slack_channel_id": body["slack_channel_id"],
 			"teams_conversation_id": body["teams_conversation_id"], "updated_at": "2026-11-13T10:00:00Z",
@@ -132,6 +135,7 @@ func (fake *aiTicketFake) recordCredential(body map[string]any) {
 
 func TestAccAITicketSettingsWritesOnlyConfiguredKeys(t *testing.T) {
 	fake := newAITicketFake(t)
+	fake.settings["notify_source_kinds"] = []string{"alert", "insight"}
 	config := func(channel string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_ai_ticket_settings" "desk" {
@@ -172,8 +176,8 @@ resource "ankra_ai_ticket_settings" "desk" {
 					resource.TestCheckResourceAttr("ankra_ai_ticket_settings.desk", "notify_mode", "mentions"),
 					func(_ *terraform.State) error {
 						last := fake.settingsPuts[len(fake.settingsPuts)-1]
-						if _, sent := last["notify_mode"]; sent || len(last) != 2 {
-							return fmt.Errorf("an update must write only the configured keys, wrote %v", last)
+						if _, sent := last["slack_channel_id"]; !sent || len(last) != 1 {
+							return fmt.Errorf("an update must write only the setting that changed, wrote %v", last)
 						}
 						return nil
 					},

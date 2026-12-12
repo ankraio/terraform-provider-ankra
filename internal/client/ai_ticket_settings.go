@@ -28,6 +28,9 @@ type AITicketDeskSettings struct {
 	NotifySourceKinds         []string `json:"notify_source_kinds"`
 	NotifyEventScope          string   `json:"notify_event_scope"`
 	NotifyClusterEnvironments []string `json:"notify_cluster_environments"`
+	// UpdatedAt is when the settings were last saved; nil when they never
+	// were, so what is read are the defaults.
+	UpdatedAt *string `json:"updated_at"`
 }
 
 // AITicketDeskSettingsUpdate is a partial write: a key left out keeps its
