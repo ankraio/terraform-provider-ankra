@@ -160,7 +160,7 @@ func (policy *pipelinePolicyResource) Create(ctx context.Context, request resour
 	pipelinePolicyApply(&storedModel, stored)
 	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a pipeline policy for this organisation", "terraform import <address> "+pipelinePolicyID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if !isWriteNeeded {

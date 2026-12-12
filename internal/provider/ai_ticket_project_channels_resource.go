@@ -107,7 +107,7 @@ func (channels *aiTicketProjectChannelsResource) Create(ctx context.Context, req
 		changes.add("teams_conversation_id", quotedSetting(project.TeamsConversationID), knownStringSetting(plan.TeamsConversationID))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "ticket channels for project "+projectID, "terraform import <address> "+projectID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if isStored {

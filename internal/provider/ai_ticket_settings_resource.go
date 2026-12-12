@@ -138,7 +138,7 @@ func (settings *aiTicketSettingsResource) Create(ctx context.Context, request re
 	aiTicketSettingsApply(&storedModel, stored)
 	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "AI ticket desk settings for this organisation", "terraform import <address> "+aiTicketSettingsID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if !isWriteNeeded {

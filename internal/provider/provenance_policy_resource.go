@@ -88,7 +88,7 @@ func (policy *provenancePolicyResource) Create(ctx context.Context, request reso
 		changes.add("mode", quotedSetting(stored.Mode), knownStringSetting(plan.Mode))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a default provenance mode for this organisation", "terraform import <address> "+provenancePolicyID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if stored.Mode != nil {
