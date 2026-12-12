@@ -266,7 +266,7 @@ data "ankra_registry_robots" "all" {
 	}
 	var firstSecret string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -349,6 +349,8 @@ data "ankra_registry_robots" "all" {
 }
 
 func TestAccRegistryRobotRejectsInvalidConfigAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	for _, body := range []string{
 		`name = "Bad_Name"`,
@@ -404,7 +406,7 @@ resource "ankra_registry_retention" "this" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -478,7 +480,7 @@ resource "ankra_registry_retention" "this" {
 
 func TestAccRegistryRetentionRulesNeedDefault(t *testing.T) {
 	fake := newRegistryFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -537,7 +539,7 @@ resource "ankra_registry_robot" "ci" {
   permissions = ["Repository:Push", "artifact:delete"]
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -564,7 +566,7 @@ resource "ankra_registry_robot" "ci" {
 func TestAccRegistryRetentionRefusesToOverwrite(t *testing.T) {
 	fake := newRegistryFake(t)
 	fake.retention = registryFakeRetention{defaultPolicy: map[string]any{"keep_days": 90, "keep_latest": 20}, version: 3}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `

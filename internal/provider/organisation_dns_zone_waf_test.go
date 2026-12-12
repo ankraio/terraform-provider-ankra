@@ -323,7 +323,7 @@ func wafRuleImportID(name string) resource.ImportStateIdFunc {
 func TestAccOrganisationDNSZoneWAFLifecycle(t *testing.T) {
 	fake := newWAFFake(t)
 	describedSkipRule := "  description = \"SPARQL queries look like SQL injection\"\n"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			prod := fake.zones[wafFakeClusterZone]
@@ -443,7 +443,7 @@ func TestAccOrganisationDNSZoneWAFInheritedZoneReadsTheZoneAbove(t *testing.T) {
 		"description": "", "action": "block", "path_prefix": "/admin", "methods": []string{}, "sources": []string{}, "rule_ids": []int{},
 		"enabled": true, "created_at": wafFakeTimestamp, "updated_at": wafFakeTimestamp,
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -493,7 +493,7 @@ resource "ankra_organisation_dns_zone_waf_rule" "admin" {
 func TestAccOrganisationDNSZoneWAFFlagOff(t *testing.T) {
 	fake := newWAFFake(t)
 	fake.isDisabled = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -572,7 +572,7 @@ func TestAccOrganisationDNSZoneWAFRejectsInvalidConfiguration(t *testing.T) {
 			ExpectError: regexp.MustCompile(strings.ReplaceAll(regexp.QuoteMeta(configuration.message), " ", `\s+`)),
 		})
 	}
-	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
+	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 	if served := fake.served(); len(served) != 0 {
 		t.Errorf("an invalid configuration reached the platform: %v", served)
 	}

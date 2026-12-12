@@ -181,7 +181,7 @@ resource "ankra_cluster_agent_ci_settings" "prod" {
     node_selector = { "pool" = "builders" }
     mode          = "preferred"
   }`
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -289,7 +289,7 @@ resource "ankra_cluster_labels" "prod" {
 }
 `, clusterSettingsTestCluster, selfHeal, clusterSettingsTestCluster, memory, clusterSettingsTestCluster, labels)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -366,7 +366,7 @@ func TestAccClusterFollowupSettingsOutOfScope(t *testing.T) {
 	fake := newClusterSettingsFake(t)
 	fake.addFollowupRoutes(t)
 	fake.clusterHidden = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -484,7 +484,7 @@ resource "ankra_stack_backup_protection" "shop" {
 }
 `, clusterSettingsTestCluster, vault, schedule)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -565,7 +565,7 @@ resource "ankra_stack_backup_protection" "shop" {
   vault      = "production-backups"
 }
 `, clusterSettingsTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -594,7 +594,7 @@ resource "ankra_stack_backup_protection" "shop" {
 
 func TestAccStackBackupProtectionMissingStack(t *testing.T) {
 	fake := newStackProtectionFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -660,6 +660,8 @@ func TestAddonSettingsToAPI(t *testing.T) {
 // by project slug, every request of the new resources carries the project's
 // ID, and a destroy without refresh does not read the slug as a scope move.
 func TestAccClusterFollowupResourcesResolveProjectSlug(t *testing.T) {
+	t.Parallel()
+
 	const projectID = "7d3f0c1e-2222-4333-8444-955556666777"
 	fake := newClusterSettingsFake(t)
 	fake.addFollowupRoutes(t)

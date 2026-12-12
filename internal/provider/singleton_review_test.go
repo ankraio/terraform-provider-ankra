@@ -24,7 +24,7 @@ resource "ankra_cost_settings" "pricing" {
   currency = "sek"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -62,7 +62,7 @@ resource "ankra_cost_autopilot" "policy" {
   }
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -93,7 +93,7 @@ func TestAccAIProviderRefusesTakeover(t *testing.T) {
 	fake := newAIFake(t)
 	fake.provider = "openrouter"
 	fake.openRouterKey = "sk-or-portal-key-0001"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -112,7 +112,7 @@ resource "ankra_ai_provider" "active" {
 func TestAccSecurityComplianceFrameworkRefusesTakeover(t *testing.T) {
 	fake := newSecurityFake(t)
 	fake.frameworks["soc2"]["enabled"] = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `

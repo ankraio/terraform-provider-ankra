@@ -143,7 +143,7 @@ data "ankra_cluster_variables" "all" {
 `, clusterConfigurationTestCluster, value, descriptionLine, clusterConfigurationTestCluster)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.variables) != 0 {
@@ -227,7 +227,7 @@ resource "ankra_cluster_variable" "domain" {
   value      = "apps.example.com"
 }
 `, clusterConfigurationTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -255,7 +255,7 @@ resource "ankra_cluster_variable" "domain" {
 
 func TestAccClusterVariableImportIDIsStrict(t *testing.T) {
 	fake := newClusterConfigurationFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

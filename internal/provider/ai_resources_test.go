@@ -394,7 +394,7 @@ resource "ankra_ai_provider" "active" {
 `, anthropicKey)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -502,7 +502,7 @@ data "ankra_ai_lanes" "all" {
 `, endpointName, tierLine)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -606,7 +606,7 @@ resource "ankra_ai_model" "expert" {
   supports_images = true
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -643,7 +643,7 @@ resource "ankra_ai_model" "expert" {
 func TestAccAIBoardIdentity(t *testing.T) {
 	fake := newAIFake(t)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -703,7 +703,7 @@ func TestAccAIBoardIdentityExistingRole(t *testing.T) {
 	fake := newAIFake(t)
 	fake.boardRole = "member"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -717,6 +717,8 @@ resource "ankra_ai_board_identity" "board" {}
 }
 
 func TestAccAIPlanTimeValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newAIFake(t)
 
 	for name, configuration := range map[string]string{

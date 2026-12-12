@@ -160,7 +160,7 @@ resource "ankra_organisation_variable" "key" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -230,7 +230,7 @@ resource "ankra_organisation_variable" "region" {
 }
 `, fake.server.URL, variableTestProject)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -269,6 +269,8 @@ resource "ankra_organisation_variable" "region" {
 }
 
 func TestAccOrganisationVariableRejectsNamesAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 
 	for _, name := range []string{"llm_provider", "ai_default_agents_review", "team/region"} {

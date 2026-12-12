@@ -390,7 +390,7 @@ data "ankra_credential" "by_name" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -483,7 +483,7 @@ resource "ankra_hetzner_credential" "existing" {
 `, token)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -565,7 +565,7 @@ resource "ankra_proxmox_credential" "lab" {
 	withoutTailscale := fake.providerBlock() + fmt.Sprintf(base, "")
 	var createdID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -661,7 +661,7 @@ resource "ankra_ssh_key_credential" "generated" {
   generate = true
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -719,6 +719,8 @@ resource "ankra_ssh_key_credential" "generated" {
 }
 
 func TestAccSSHKeyCredentialRejectsAmbiguousConfig(t *testing.T) {
+	t.Parallel()
+
 	fake := newCredentialFake(t)
 	for _, settings := range []string{
 		"ssh_public_key = \"ssh-ed25519 AAAA\"\n  generate = true",
@@ -747,7 +749,7 @@ resource "ankra_ssh_key_credential" "invalid" {
 
 func TestAccAwsRoleCredentialRejectsUnknownScope(t *testing.T) {
 	fake := newCredentialFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -775,7 +777,7 @@ resource "ankra_aws_role_credential" "cost" {
   external_id = "external-123"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -811,7 +813,7 @@ resource "ankra_aws_role_credential" "cost" {
 
 func TestAccAwsKeysCredentialRejectsRoleImport(t *testing.T) {
 	fake := newCredentialFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -910,7 +912,7 @@ func TestAccProviderCredentialCreateBodies(t *testing.T) {
 			for key, value := range testCase.expected {
 				expected[key] = value
 			}
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				CheckDestroy: func(_ *terraform.State) error {
 					if len(fake.records) != 0 {

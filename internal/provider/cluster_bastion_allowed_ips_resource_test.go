@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -75,9 +74,6 @@ type bastionFake struct {
 }
 
 func newBastionFake(t *testing.T) *bastionFake {
-	previousInterval := bastionAllowedIPsPollInterval
-	bastionAllowedIPsPollInterval = 10 * time.Millisecond
-	t.Cleanup(func() { bastionAllowedIPsPollInterval = previousInterval })
 	fake := &bastionFake{routeFake: newRouteFake(t), operationReads: map[string]int{}, pendingReads: map[string]int{}, clusters: map[string]*bastionFakeCluster{
 		bastionFakeClusterID:    {kind: "hetzner", hasBastion: true},
 		bastionFakeAWSClusterID: {kind: "aws", hasBastion: true},
@@ -279,7 +275,7 @@ func bastionFakeExpect(fake *bastionFake, expected ...string) resource.TestCheck
 // clears the list.
 func TestAccClusterBastionAllowedIPsLifecycle(t *testing.T) {
 	fake := newBastionFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			stored := fake.clusters[bastionFakeClusterID].allowedIPs
@@ -351,7 +347,7 @@ func TestAccClusterBastionAllowedIPsRestrictedWithoutSources(t *testing.T) {
 	expectUpdate := resource.ConfigPlanChecks{
 		PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)},
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			cluster := fake.clusters[bastionFakeClusterID]
@@ -469,7 +465,7 @@ func TestAccClusterBastionAllowedIPsFollowsTheListWhenUnset(t *testing.T) {
 					),
 				})
 			}
-			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
+			resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 			for index, member := range fake.restrictions {
 				if member != nil {
 					t.Errorf("write %d sent bastion_ssh_restricted %t; a configuration without ssh_restricted sends no member", index+1, *member)
@@ -485,7 +481,7 @@ func TestAccClusterBastionAllowedIPsFollowsTheListWhenUnset(t *testing.T) {
 func TestAccClusterBastionAllowedIPsRestrictedBastionWithoutAStoredList(t *testing.T) {
 	fake := newBastionFake(t)
 	configuration := bastionFakeRestrictedConfiguration(fake, ``, true)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -596,7 +592,7 @@ func pointerTo[T any](value T) *T {
 func TestAccClusterBastionAllowedIPsNeverConfigured(t *testing.T) {
 	fake := newBastionFake(t)
 	configuration := bastionFakeConfiguration(fake, bastionFakeClusterID, `"203.0.113.0/24"`)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -635,7 +631,7 @@ resource "ankra_cluster_bastion_allowed_ips" "main" {
 	}
 	const firstProject = "aaaaaaaa-1111-4111-8111-111111111111"
 	fake.clusters[bastionFakeClusterID].project = firstProject
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(firstProject)},
@@ -673,7 +669,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newBastionFake(t)
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{
@@ -691,7 +687,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 
 	t.Run("open beside a list", func(t *testing.T) {
 		fake := newBastionFake(t)
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{
@@ -709,7 +705,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 	t.Run("restricted without a list on an older platform", func(t *testing.T) {
 		fake := newBastionFake(t)
 		fake.restrictionMissing = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{
@@ -727,7 +723,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 		fake := newBastionFake(t)
 		fake.restrictionMissing = true
 		listed := bastionFakeConfiguration(fake, bastionFakeClusterID, `"203.0.113.0/24"`)
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: listed},
@@ -756,7 +752,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 	t.Run("write not answered with the restriction", func(t *testing.T) {
 		fake := newBastionFake(t)
 		fake.restrictionDroppedOnWrite = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{
@@ -769,7 +765,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 
 	t.Run("cluster kind without the allowlist", func(t *testing.T) {
 		fake := newBastionFake(t)
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{
@@ -786,7 +782,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 	t.Run("platform without the read", func(t *testing.T) {
 		fake := newBastionFake(t)
 		fake.readMissing = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{
@@ -807,7 +803,7 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 func TestAccClusterBastionAllowedIPsDestroyWaitsForTheClear(t *testing.T) {
 	fake := newBastionFake(t)
 	fake.runningReads = 3
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			stored := fake.clusters[bastionFakeClusterID].allowedIPs
@@ -850,7 +846,7 @@ resource "ankra_cluster_bastion_allowed_ips" "main" {
   cidrs      = ["203.0.113.0/24"]%s
 }
 `, bastionFakeClusterID, testCase.timeouts)
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{Config: configuration},
@@ -884,7 +880,7 @@ resource "ankra_cluster_bastion_allowed_ips" "main" {
 	t.Run("operation no longer found", func(t *testing.T) {
 		fake := newBastionFake(t)
 		fake.operationsMissing = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			CheckDestroy: func(_ *terraform.State) error {
 				if stored := fake.clusters[bastionFakeClusterID].allowedIPs; stored == nil || len(stored) != 0 {

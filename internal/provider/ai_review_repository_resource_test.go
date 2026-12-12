@@ -336,7 +336,7 @@ resource "ankra_ai_review_related_repository" "api" {
 }
 `, aiTestInstallation)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.rules) != 0 || len(fake.related) != 0 {
@@ -454,7 +454,7 @@ resource "ankra_ai_environment" "this" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.spendCap["daily_token_hard_cap"] != nil {

@@ -45,7 +45,7 @@ resource "ankra_cost_budget" "production" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.budgets) != 0 {
@@ -150,7 +150,7 @@ resource "ankra_cost_autopilot" "policy" {
 		return fake.autopilotWrites[len(fake.autopilotWrites)-1]
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			for kind, tier := range fake.autopilotDefaults {
@@ -245,7 +245,7 @@ resource "ankra_cost_autopilot_override" "prod" {
 }
 `, clusterID)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.overrides) != 0 {
@@ -323,7 +323,7 @@ resource "ankra_cost_settings" "pricing" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.currency != "eur" || fake.discount != 0 || fake.includeEgress || fake.analysedClusterLimit != nil {
@@ -376,6 +376,8 @@ resource "ankra_cost_settings" "pricing" {
 }
 
 func TestAccCostPlanTimeValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newCostFake(t)
 	cases := map[string]string{
 		"Unexpected scope_id": `

@@ -69,7 +69,7 @@ func TestAccRegistryImagesDataSource(t *testing.T) {
 	config := func(attributes string) string {
 		return fake.providerBlock() + fmt.Sprintf("data \"ankra_registry_images\" \"this\" {\n%s\n}\n", attributes)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

@@ -220,7 +220,7 @@ resource "ankra_application_alert" "slow" {
 func TestAccApplicationAlertLifecycle(t *testing.T) {
 	fake := newApplicationAlertFake(t)
 	const address = "ankra_application_alert.slow"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.alerts) != 0 {
@@ -331,7 +331,7 @@ func TestAccApplicationAlertLifecycle(t *testing.T) {
 func TestAccApplicationAlertReadTellsGoneFromUnreadable(t *testing.T) {
 	fake := newApplicationAlertFake(t)
 	config := applicationAlertConfig(fake, "Restarts", applicationAlertFakeProduction, "warning", 3, 1, applicationAlertFakeOps)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.alerts) != 0 {
@@ -448,7 +448,7 @@ resource "ankra_application_alert" "refused" {
 		Config:      with(map[string]string{"send_to": `["d1000000-0000-4000-8000-000000000009"]`}),
 		ExpectError: regexp.MustCompile(`(?s)Unable to create application alert.*not a place to send alerts to`),
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    steps,
 	})

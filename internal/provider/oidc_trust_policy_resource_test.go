@@ -119,7 +119,7 @@ resource "ankra_oidc_trust_policy" "deploy" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.policies) != 0 {
@@ -202,7 +202,7 @@ resource "ankra_oidc_trust_policy" "mcp" {
   ttl_seconds         = 300
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -230,6 +230,8 @@ resource "ankra_oidc_trust_policy" "mcp" {
 }
 
 func TestAccOIDCTrustPolicyValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	base := `
   name                = "ci"
@@ -270,7 +272,7 @@ func TestAccOIDCTrustPolicyRefused(t *testing.T) {
 	fake.handle("POST /api/v1/org/organisation/oidc-trust-policies", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusForbidden, map[string]any{"detail": "A service account cannot manage OIDC trust policies; an organisation administrator must"})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

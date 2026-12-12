@@ -26,7 +26,7 @@ func TestAccFloatingProjectScopeIsRefused(t *testing.T) {
 		writeJSON(t, writer, http.StatusOK, map[string]any{"projects": []map[string]any{{"id": variableTestProject}, {"id": otherVariableTestProject}}})
 	})
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -67,7 +67,7 @@ resource "ankra_organisation_variable" "region" {
 `, fake.server.URL, project)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(variableTestProject)},

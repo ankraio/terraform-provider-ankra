@@ -91,7 +91,7 @@ resource "ankra_cloud_dns_zone_access" "apps" {
 %s}
 `, cloudDNSFakeZoneID, body)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.access["mode"] != "organisation" {
@@ -149,7 +149,7 @@ resource "ankra_cloud_dns_zone_access" "apps" {
 
 func TestAccCloudDNSZoneAccessPublicRefusesLimits(t *testing.T) {
 	fake := newCloudDNSAccessFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

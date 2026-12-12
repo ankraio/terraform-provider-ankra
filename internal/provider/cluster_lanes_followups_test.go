@@ -16,7 +16,6 @@ import (
 // pool nodes Ankra cannot find (UKS) never has its old pool deleted on a
 // rename: the new pool is added, the old one kept, and the apply says why.
 func TestAccManagedPoolRenameUnverifiableKeepsOldPool(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := func(pool string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -29,7 +28,7 @@ resource "ankra_managed_cluster" "uks" {
 }
 `, pool)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config("default")},
@@ -51,10 +50,9 @@ resource "ankra_managed_cluster" "uks" {
 // for longer than the patience only warns: the wait goes on, so an apply
 // whose cluster finishes in time does not end in a tainted, paid cluster.
 func TestAccManagedClusterStuckStepWarnsAndWaits(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.managedStepErrorReads = 4
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -75,7 +73,6 @@ resource "ankra_managed_cluster" "doks" {
 // cluster already deprovisioning (an earlier destroy timed out) only waits:
 // re-sending the delete would cancel and re-dispatch the platform's jobs.
 func TestAccLaneDeleteSkipsRunningDeprovision(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := fake.providerBlock() + `
 resource "ankra_proxmox_cluster" "lab" {
@@ -86,7 +83,7 @@ resource "ankra_proxmox_cluster" "lab" {
   bridge                = "vmbr0"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},
@@ -118,7 +115,6 @@ resource "ankra_proxmox_cluster" "lab" {
 // means the cluster is gone: the group leaves state instead of erroring on
 // every plan.
 func TestAccNodeGroupOfDeletedClusterIsDropped(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	cluster := fake.addCluster("hetzner", "tf-hetzner", "running")
 	config := fake.providerBlock() + fmt.Sprintf(`
@@ -128,7 +124,7 @@ resource "ankra_node_group" "extra" {
   instance_type = "cx32"
 }
 `, cluster.id)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},

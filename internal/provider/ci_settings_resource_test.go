@@ -171,7 +171,7 @@ resource "ankra_ci_pool_member" "spare" {
 }
 `, ciTestOtherCluster)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.settings["ci_max_parallel_runs"] != float64(16) {

@@ -83,7 +83,7 @@ resource "ankra_cluster_security_policy_mode" "baseline" {
 }
 `, policyModeFakeClusterID, mode)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.requested == nil || *fake.requested != "audit" {
@@ -138,7 +138,7 @@ resource "ankra_cluster_security_policy_mode" "baseline" {
 func TestAccClusterSecurityPolicyModeWithoutBaseline(t *testing.T) {
 	fake := newPolicyModeFake(t)
 	fake.hasBaseline = false
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

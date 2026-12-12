@@ -28,7 +28,7 @@ resource "ankra_cost_budget" "production" {
   currency      = "eur"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -128,7 +128,7 @@ resource "ankra_cost_budget" "production" {
 }
 `, fake.server.URL, organisation)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inOrganisation(firstOrganisation)},
@@ -157,7 +157,7 @@ resource "ankra_cost_budget" "production" {
 func TestAccCostBudgetsDataSourcePartial(t *testing.T) {
 	fake := newCostFake(t)
 	fake.isTokenPinned = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `

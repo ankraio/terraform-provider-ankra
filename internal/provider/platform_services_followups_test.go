@@ -60,7 +60,7 @@ func TestAccServiceDataSources(t *testing.T) {
 		}})
 	})
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -103,7 +103,7 @@ func TestAccServiceDataSourcesFeatureOff(t *testing.T) {
 	fake.handle("GET /api/v1/org/service-packages", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Not Found"})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -140,7 +140,7 @@ func TestAccRemediationAndDispositionDataSources(t *testing.T) {
 		})
 	})
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -273,7 +273,7 @@ resource "ankra_cost_rate_card" "lab" {
 `, vcpu, followupCredentialID)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.organisationCard != nil || len(fake.credentialCards) != 0 {
@@ -334,6 +334,8 @@ resource "ankra_cost_rate_card" "lab" {
 }
 
 func TestAccCostRateCardValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newCostRateCardFake(t)
 	for name, attributes := range map[string]string{
 		"Rate card prices nothing": `currency = "usd"`,
@@ -397,7 +399,7 @@ resource "ankra_cost_autopilot_project_default" "payments" {
 `, followupProjectID, defaults)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(projects) != 0 {

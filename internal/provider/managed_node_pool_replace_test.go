@@ -248,12 +248,11 @@ resource "ankra_managed_node_pool" "workers" {
 // known at plan time. A failed replacement keeps the old pool recorded, and
 // the next apply asks for the same replacement again.
 func TestAccManagedNodePoolSizeChangeReplacesPoolInPlace(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newPoolReplaceFake(t)
 	medium := managedReplacementPoolName("workers", "s-4vcpu-8gb")
 	large := managedReplacementPoolName("workers", "s-8vcpu-16gb")
 	address := "ankra_managed_node_pool.workers"
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testresource.TestStep{
 			{
@@ -333,13 +332,12 @@ func TestAccManagedNodePoolSizeChangeReplacesPoolInPlace(t *testing.T) {
 // "already in progress") to its end; and a replacement that finished after
 // its apply gave up is found by the next refresh, planning nothing.
 func TestAccManagedNodePoolSizeChangeOutlastingTimeout(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newPoolReplaceFake(t)
 	medium := managedReplacementPoolName("workers", "s-4vcpu-8gb")
 	large := managedReplacementPoolName("workers", "s-8vcpu-16gb")
 	address := "ankra_managed_node_pool.workers"
 	shortTimeoutBlock := `  timeouts { update = "300ms" }`
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testresource.TestStep{
 			{Config: poolReplaceConfig(fake, "s-2vcpu-4gb", 1, "")},

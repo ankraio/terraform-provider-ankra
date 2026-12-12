@@ -153,7 +153,7 @@ data "ankra_ankracloud_plans" "named" {
   credential_id = "ac-1"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: config,
@@ -213,7 +213,7 @@ func TestAccLaneCatalogueDataSourceErrors(t *testing.T) {
 	fake.handle("GET /api/v1/clusters/morpheus/groups", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusBadRequest, map[string]any{"detail": "HPE Morpheus rejected the credential"})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
