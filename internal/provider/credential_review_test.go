@@ -22,7 +22,7 @@ func TestAccProviderCredentialReadBackForbidden(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.listingForbidden = true
 	fake.createOmitsID = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -59,7 +59,7 @@ func TestAccProviderCredentialCreateUsesTheAnsweredID(t *testing.T) {
 		fake.records[createdID] = &credentialFakeRecord{id: createdID, name: "hetzner-main", provider: "hetzner", settings: body}
 		writeJSON(t, writer, http.StatusCreated, map[string]any{"success": true, "id": createdID, "name": "hetzner-main", "errors": []any{}})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -81,7 +81,7 @@ resource "ankra_hetzner_credential" "main" {
 func TestAccProviderCredentialCreateOnAnOlderPlatform(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.createOmitsID = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -117,7 +117,7 @@ resource "ankra_hetzner_credential" "main" {
 }
 `
 	var orphanID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -160,7 +160,7 @@ resource "ankra_aws_keys_credential" "main" {
 }
 `
 	var orphanID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -228,7 +228,7 @@ resource "ankra_ssh_key_credential" "laptop" {
 		return nil
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(firstProject)},
@@ -272,7 +272,7 @@ resource "ankra_ssh_key_credential" "laptop" {
   ssh_public_key = "ssh-ed25519 AAAAC3laptop me@laptop\n"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

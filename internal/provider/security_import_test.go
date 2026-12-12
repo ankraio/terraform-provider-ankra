@@ -31,7 +31,7 @@ resource "ankra_security_disposition" "` + name + `" {
 	const other = "99999999-9999-4999-8999-999999999999"
 	seed := fake.providerBlock() + disposition("seed", anchor)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: seed},

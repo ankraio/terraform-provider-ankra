@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"regexp"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -59,7 +58,7 @@ resource "ankra_application" "api" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -140,7 +139,7 @@ func TestAccApplicationDuplicateName(t *testing.T) {
 	fake := newApplicationFake(t)
 	fake.applications["app-existing"] = map[string]any{"id": "app-existing", "name": "web"}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -171,7 +170,7 @@ resource "ankra_application_settings" "this" {
 resource "ankra_application_settings" "this" {}
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -241,7 +240,7 @@ resource "ankra_application_auto_deploy" "web" {
 `, enabled)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -296,7 +295,7 @@ resource "ankra_application_env_secret" "database" {
 `, value)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -369,7 +368,7 @@ resource "ankra_application_env_secret" "token" {
 `, value, version)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -402,7 +401,7 @@ resource "ankra_application_env_secret" "token" {
 
 func TestAccApplicationEnvSecretNeedsExactlyOneValue(t *testing.T) {
 	fake := newApplicationFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -420,7 +419,7 @@ resource "ankra_application_env_secret" "none" {
 
 func TestAccApplicationEnvSecretRejectsInvalidKey(t *testing.T) {
 	fake := newApplicationFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -440,21 +439,12 @@ resource "ankra_application_env_secret" "bad" {
 	}
 }
 
-// shortenApplicationDeployRetries makes the deployment's not-ready retries
-// fast for the length of a test.
-func shortenApplicationDeployRetries(t *testing.T) {
-	previous := applicationDeployRetryInterval
-	applicationDeployRetryInterval = 50 * time.Millisecond
-	t.Cleanup(func() { applicationDeployRetryInterval = previous })
-}
-
 func TestAccApplicationDeploymentGivesUpWhenSetupNeverCompletes(t *testing.T) {
-	shortenApplicationDeployRetries(t)
 	fake := newApplicationFake(t)
 	fake.applications["app-1"] = map[string]any{"id": "app-1", "name": "web"}
 	fake.deployRefusals = 1000
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -477,7 +467,6 @@ resource "ankra_application_deployment" "production" {
 }
 
 func TestAccApplicationDeploymentLifecycle(t *testing.T) {
-	shortenApplicationDeployRetries(t)
 	fake := newApplicationFake(t)
 	fake.applications["app-1"] = map[string]any{"id": "app-1", "name": "web"}
 	// The setup pull request merges while the first apply waits.
@@ -504,7 +493,7 @@ resource "ankra_application_deployment" "production" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -618,7 +607,7 @@ resource "ankra_application_ai_config" "web" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -716,7 +705,7 @@ resource "ankra_application_demo_config" "web" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

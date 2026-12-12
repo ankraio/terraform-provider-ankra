@@ -34,7 +34,7 @@ func TestAccClusterAccessPolicyDataSource(t *testing.T) {
 	})
 	config := fake.providerBlock() + `data "ankra_cluster_access_policy" "this" {}`
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -68,7 +68,7 @@ func TestAccClusterAccessPolicyDataSourceGatewayDisabled(t *testing.T) {
 	fake.handle("GET /api/v1/org/cluster-access-policy", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Cluster gateway is not enabled"})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

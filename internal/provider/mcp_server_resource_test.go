@@ -267,7 +267,7 @@ resource "ankra_mcp_server" "leaky" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.servers) != 0 {
@@ -413,7 +413,7 @@ resource "ankra_mcp_server" "sentry" {
 `, fake.server.URL, organisationID)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inOrganisation(organisationTestCurrent)},
@@ -451,7 +451,7 @@ resource "ankra_mcp_server" "sentry" {
 `, env)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

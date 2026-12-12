@@ -24,7 +24,6 @@ import (
 // new pool apply in place, and destroy cancels the cluster through the
 // provider delete, not a disconnect.
 func TestAccManagedClusterTransIPLifecycle(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := func(workerCount int, extraPools string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -54,7 +53,7 @@ resource "ankra_managed_cluster" "transip" {
 	const address = "ankra_managed_cluster.transip"
 
 	var clusterID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -149,7 +148,6 @@ resource "ankra_managed_cluster" "transip" {
 // provider, the first apply adopts the configuration in place, and destroy
 // only disconnects it, so the cluster keeps running at TransIP.
 func TestAccManagedClusterTransIPImportDefaultsToDisconnect(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	existing := fake.addCluster("transip", "customer-transip", "online")
 	existing.pools["workers"] = map[string]any{
@@ -165,7 +163,7 @@ resource "ankra_managed_cluster" "transip" {
   node_pools    = { workers = { size = "node-k4", node_count = 2 } }
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    lanesImportAdoptionSteps("ankra_managed_cluster.transip", "transip/"+existing.id, config),
 		CheckDestroy: func(*terraform.State) error {
@@ -225,7 +223,7 @@ resource "ankra_managed_node_pool" "extra" {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			fake := newLanesFake(t)
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{{
 					Config:      fake.providerBlock() + testCase.config,

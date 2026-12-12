@@ -67,7 +67,7 @@ resource "ankra_ai_endpoint" "litellm" {
   api_key  = "sk-endpoint-0001"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -114,7 +114,7 @@ resource "ankra_ai_endpoint" "litellm" {
 `, fake.server.URL, organisation)
 	}
 	const firstOrganisation = "11111111-aaaa-4aaa-8aaa-111111111111"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inOrganisation(firstOrganisation)},
@@ -142,6 +142,8 @@ resource "ankra_ai_endpoint" "litellm" {
 
 // Values the platform trims are refused with surrounding whitespace.
 func TestAccPlatformServicesTrimmedValues(t *testing.T) {
+	t.Parallel()
+
 	aiFake := newAIFake(t)
 	costFake := newCostFake(t)
 	for name, configuration := range map[string]string{

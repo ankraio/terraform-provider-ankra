@@ -49,7 +49,7 @@ func TestAccPipelineMergeTrainSettings(t *testing.T) {
   infrastructure_recovery = false
   trusted_head_run        = true
 `)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -119,7 +119,7 @@ func TestAccPipelineMergeTrainSettings(t *testing.T) {
 func TestAccPipelineMergeTrainTrustedHeadRunUnsupported(t *testing.T) {
 	fake := newMergeTrainFake(t)
 	fake.trustedHeadRunUnsupported = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -140,7 +140,7 @@ func TestAccPipelineMergeTrainTrustedHeadRunUnsupported(t *testing.T) {
 // TestAccPipelineMergeTrainSettingsValidation pins the auto-admit enums.
 func TestAccPipelineMergeTrainSettingsValidation(t *testing.T) {
 	fake := newMergeTrainFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

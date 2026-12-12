@@ -82,7 +82,7 @@ resource "ankra_pipeline_policy" "ceiling" {
 }
 `, maxCPU)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.pipelinePolicy["max_cpu"] != "8" {
@@ -126,7 +126,7 @@ resource "ankra_pipeline_policy" "ceiling" {
 func TestAccPipelinePolicyRefused(t *testing.T) {
 	fake := newOrganisationPolicyFake(t)
 	fake.denied = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -150,7 +150,7 @@ resource "ankra_provenance_policy" "default" {
 }
 `, mode)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.provenanceMode != "enforce" {

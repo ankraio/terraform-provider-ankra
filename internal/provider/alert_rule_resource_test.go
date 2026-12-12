@@ -189,7 +189,7 @@ resource "ankra_alert_rule" "disk" {
 
 func TestAccAlertRuleLifecycle(t *testing.T) {
 	fake := newAlertRuleFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.alerts) != 0 {
@@ -274,7 +274,7 @@ func TestAccAlertRuleLifecycle(t *testing.T) {
 
 func TestAccAlertRuleRefusals(t *testing.T) {
 	fake := newAlertRuleFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

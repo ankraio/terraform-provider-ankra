@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -189,12 +188,6 @@ func newStorageFake(t *testing.T) *storageFake {
 	return fake
 }
 
-func storageFastPolling(t *testing.T) {
-	previous := catalogueProvisioningPollInterval
-	catalogueProvisioningPollInterval = 10 * time.Millisecond
-	t.Cleanup(func() { catalogueProvisioningPollInterval = previous })
-}
-
 func (fake *storageFake) vaultNamed(name string) (string, map[string]any) {
 	for identifier, row := range fake.vaults {
 		if row["name"] == name {
@@ -205,7 +198,6 @@ func (fake *storageFake) vaultNamed(name string) (string, map[string]any) {
 }
 
 func TestAccBackupVaultLifecycle(t *testing.T) {
-	storageFastPolling(t)
 	fake := newStorageFake(t)
 	config := func(destroyProvisioned bool) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -231,7 +223,7 @@ data "ankra_backup_vaults" "all" {
 `, destroyProvisioned)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -322,7 +314,6 @@ data "ankra_backup_vaults" "all" {
 // on a bring-your-own vault, fail at plan instead of deleting a bucket or the
 // vault's import dumps.
 func TestAccStorageRefusesDestructiveReplacement(t *testing.T) {
-	storageFastPolling(t)
 	fake := newStorageFake(t)
 	config := func(vaultName, bucketName, secret string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -349,7 +340,7 @@ resource "ankra_object_storage_bucket" "assets" {
 }
 `, secret, vaultName, bucketName)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config("offsite", "assets", "s3cret")},
@@ -384,7 +375,7 @@ resource "ankra_backup_vault" "own" {
 	}
 	const owningProject = "11111111-2222-3333-4444-555555555555"
 	const otherProject = "66666666-7777-8888-9999-000000000000"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config(owningProject)},
@@ -434,7 +425,7 @@ func TestAccBackupVaultRejectsInvalidConfigAtPlan(t *testing.T) {
 		`name = "ok"
   credential_id = "11111111-0000-0000-0000-000000000001"`,
 	} {
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + "resource \"ankra_backup_vault\" \"bad\" {\n  " + body + "\n}\n",
@@ -449,7 +440,6 @@ func TestAccBackupVaultRejectsInvalidConfigAtPlan(t *testing.T) {
 }
 
 func TestAccObjectStorageBucketLifecycle(t *testing.T) {
-	storageFastPolling(t)
 	fake := newStorageFake(t)
 	config := fake.providerBlock() + `
 resource "ankra_object_storage_bucket" "assets" {
@@ -462,7 +452,7 @@ data "ankra_object_storage_buckets" "all" {
   depends_on = [ankra_object_storage_bucket.assets]
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

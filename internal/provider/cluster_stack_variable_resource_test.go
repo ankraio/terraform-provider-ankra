@@ -153,7 +153,7 @@ func TestAccClusterStackVariableLifecycle(t *testing.T) {
 	fake := newStackVariablesFake(t)
 	resourceID := clusterConfigurationTestCluster + "/platform/ingress_domain"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if _, present := fake.stacks["platform"]["ingress_domain"]; present {
@@ -252,7 +252,7 @@ func copyStackVariables(variables map[string]string) map[string]string {
 // the configured value and adopts it.
 func TestAccClusterStackVariableAdoptsAfterLaggedRefresh(t *testing.T) {
 	fake := newStackVariablesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: stackVariableResourceOnly(fake)},
@@ -280,7 +280,7 @@ func TestAccClusterStackVariableAdoptsAfterLaggedRefresh(t *testing.T) {
 func TestAccClusterStackVariableAdoptsAfterFailedPush(t *testing.T) {
 	fake := newStackVariablesFake(t)
 	fake.pushFailsAfterWrite = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -303,7 +303,7 @@ func TestAccClusterStackVariableAdoptsAfterFailedPush(t *testing.T) {
 func TestAccClusterStackVariableRecreateWhileReplicaLags(t *testing.T) {
 	fake := newStackVariablesFake(t)
 	var replicaBeforeDestroy map[string]string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -338,7 +338,7 @@ func TestAccClusterStackVariableRecreateWhileReplicaLags(t *testing.T) {
 // deletion 409 reads as gone on destroy; another conflict fails it.
 func TestAccClusterStackVariableOtherConflictIsAnError(t *testing.T) {
 	fake := newStackVariablesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: stackVariableResourceOnly(fake)},
@@ -360,7 +360,7 @@ func TestAccClusterStackVariableOtherConflictIsAnError(t *testing.T) {
 func TestAccClusterStackVariableRefusesKeyAlreadySet(t *testing.T) {
 	fake := newStackVariablesFake(t)
 	fake.stacks["platform"]["ingress_domain"] = "set.elsewhere.example.com"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config:      stackVariableConfiguration(fake, "apps.example.com"),
@@ -382,7 +382,7 @@ resource "ankra_cluster_stack_variable" "domain" {
   value      = "apps.example.com"
 }
 `, clusterConfigurationTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -427,7 +427,7 @@ resource "ankra_cluster_stack_variable" "domain" {
   value      = "apps.example.com"
 }
 `, clusterConfigurationTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -453,7 +453,7 @@ resource "ankra_cluster_stack_variable" "domain" {
 
 func TestAccClusterStackVariableNameValidation(t *testing.T) {
 	fake := newStackVariablesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`

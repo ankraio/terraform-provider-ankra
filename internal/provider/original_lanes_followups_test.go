@@ -49,7 +49,6 @@ var originalLaneConfigurations = []struct {
 // alongside force=true (the backwards-compatible default); and that destroy
 // returns only once the cluster has left the listing.
 func TestAccOriginalLanesVolumeConsentAndDestroyWait(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range originalLaneConfigurations {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -61,7 +60,7 @@ resource %q "test" {
 }
 `, lane.resourceType, lane.lane, lane.arguments, consent)
 			}
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				CheckDestroy: func(_ *terraform.State) error {
 					if len(fake.clusters) != 0 {
@@ -94,7 +93,6 @@ resource %q "test" {
 // accept_volume_data_loss and without a recorded scope) plans no change once
 // this provider reads it, and the attribute stays unset.
 func TestAccOriginalLanesUpgradeFromPreviousReleasePlansNoChange(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range originalLaneConfigurations {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -132,7 +130,6 @@ resource %q "test" {
 // drops it from state (which would plan a paid duplicate) nor lets destroy
 // report it gone.
 func TestAccOriginalLanesScopeMoveKeepsCluster(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	inProject := func(project string) string {
 		return fmt.Sprintf(`
@@ -151,7 +148,7 @@ resource "ankra_upcloud_cluster" "test" {
 `, fake.server.URL, project)
 	}
 	notVisible := regexp.MustCompile(`not visible in the provider's current scope`)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(lanesTestProject)},
@@ -174,7 +171,6 @@ resource "ankra_upcloud_cluster" "test" {
 // destroy finding the cluster already deprovisioning (an earlier destroy
 // timed out) does not send the delete again.
 func TestAccOriginalLanesDestroyOfDeprovisioningClusterOnlyWaits(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := fake.providerBlock() + `
 resource "ankra_scaleway_cluster" "test" {
@@ -185,7 +181,7 @@ resource "ankra_scaleway_cluster" "test" {
   ssh_key_credential_id = "ssh-1"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.clusters) != 0 {

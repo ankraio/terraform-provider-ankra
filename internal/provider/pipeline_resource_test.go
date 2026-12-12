@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -23,9 +22,6 @@ func (fake *applicationFake) repositoryNamed(name string) (string, map[string]an
 }
 
 func TestAccPipelineRepositoryLifecycle(t *testing.T) {
-	previous := pipelineRepositoryRetryInterval
-	pipelineRepositoryRetryInterval = 50 * time.Millisecond
-	t.Cleanup(func() { pipelineRepositoryRetryInterval = previous })
 	fake := newApplicationFake(t)
 
 	pinned := fake.providerBlock() + `
@@ -62,7 +58,7 @@ resource "ankra_pipeline_repository" "platform" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -124,7 +120,7 @@ func TestAccPipelineRepositoryAlreadyConnected(t *testing.T) {
 	fake := newApplicationFake(t)
 	fake.repositories["repository-existing"] = map[string]any{"id": "repository-existing", "provider": "github", "owner": "acme", "name": "platform"}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -195,7 +191,7 @@ resource "ankra_pipeline_merge_train" "platform" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -322,7 +318,7 @@ func TestAccPipelineMergeTrainRefusesNonGitHubAtPlan(t *testing.T) {
 	fake := newApplicationFake(t)
 	fake.repositories["repository-gitlab"] = map[string]any{"id": "repository-gitlab", "provider": "gitlab", "owner": "acme", "name": "docs"}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -343,7 +339,7 @@ resource "ankra_pipeline_merge_train" "docs" {
 
 func TestAccPipelineSelectorValidation(t *testing.T) {
 	fake := newApplicationFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

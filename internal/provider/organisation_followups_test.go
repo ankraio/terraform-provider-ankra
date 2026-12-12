@@ -30,7 +30,7 @@ func TestAccOrganisationAccessDataSources(t *testing.T) {
 		"revoked": false, "scopes": []string{}, "project_id": nil, "project_name": nil,
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -61,7 +61,7 @@ func TestAccServiceTokensDataSourceForbidden(t *testing.T) {
 	fake.handle("GET /api/v1/org/organisation/service-tokens", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusForbidden, map[string]any{"detail": "You do not have permission to view service tokens"})
 	})
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -97,7 +97,7 @@ resource "ankra_service_token" "ci" {
 			}
 		}
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -247,7 +247,7 @@ resource "ankra_secret_slot" "github" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.slots) != 0 {
@@ -334,7 +334,7 @@ resource "ankra_secret_slot" "github" {
 func TestAccSecretSlotLabelTaken(t *testing.T) {
 	fake := newSecretSlotFake(t)
 	fake.slots["5107a000-0000-0000-0000-000000000099"] = map[string]any{"slot_id": "5107a000-0000-0000-0000-000000000099", "label": "taken", "sentinel": "x"}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -379,7 +379,7 @@ resource "ankra_ai_review_binding" "github" {
   custom_instructions = "Prefer small diffs."
 `)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.binding["custom_instructions"] != "Prefer small diffs." {
@@ -431,7 +431,7 @@ resource "ankra_ai_review_binding" "github" {
 
 func TestAccAIReviewBindingUnknown(t *testing.T) {
 	fake := newOrganisationAIFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -485,7 +485,7 @@ resource "ankra_ai_environment" "this" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			caps, _ := fake.environment["demo_ttl_role_caps"].(map[string]any)
@@ -532,7 +532,7 @@ resource "ankra_ai_environment" "this" {
 
 func TestAccAIEnvironmentPlanTimeValidation(t *testing.T) {
 	fake := newOrganisationAIFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

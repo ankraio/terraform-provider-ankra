@@ -86,7 +86,6 @@ func selfManagedClusterCases() []laneCase {
 // platform answers 404 keeps the recorded channel, and that removing the
 // attribute writes nothing.
 func TestAccClusterUpdateChannel(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range selfManagedClusterCases() {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -99,7 +98,7 @@ resource %q "test" {
 }
 `, lane.resourceType, lane.lane, lane.arguments, channel)
 			}
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{
@@ -161,7 +160,6 @@ resource %q "test" {
 // next plan shows the channel again; and that applying it fails with the
 // flag named, without replacing the cluster.
 func TestAccClusterUpdateChannelFlagOff(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range selfManagedClusterCases() {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -174,7 +172,7 @@ resource %q "test" {
   kubernetes_update_channel = "fast"%s
 }
 `, lane.resourceType, lane.lane, lane.arguments)
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{

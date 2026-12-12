@@ -181,7 +181,7 @@ resource "ankra_cluster_agent_ci_settings" "prod" {
     node_selector = { "pool" = "builders" }
     mode          = "preferred"
   }`
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -289,7 +289,7 @@ resource "ankra_cluster_labels" "prod" {
 }
 `, clusterSettingsTestCluster, selfHeal, clusterSettingsTestCluster, memory, clusterSettingsTestCluster, labels)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -366,7 +366,7 @@ func TestAccClusterFollowupSettingsOutOfScope(t *testing.T) {
 	fake := newClusterSettingsFake(t)
 	fake.addFollowupRoutes(t)
 	fake.clusterHidden = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -484,7 +484,7 @@ resource "ankra_stack_backup_protection" "shop" {
 }
 `, clusterSettingsTestCluster, vault, schedule)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -565,7 +565,7 @@ resource "ankra_stack_backup_protection" "shop" {
   vault      = "production-backups"
 }
 `, clusterSettingsTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -594,7 +594,7 @@ resource "ankra_stack_backup_protection" "shop" {
 
 func TestAccStackBackupProtectionMissingStack(t *testing.T) {
 	fake := newStackProtectionFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -694,7 +694,7 @@ resource "ankra_stack_backup_protection" "shop" {
 		fake   *routeFake
 		config string
 	}{{fake.routeFake, settingsConfig}, {protection.routeFake, protectionConfig}} {
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: testCase.config},

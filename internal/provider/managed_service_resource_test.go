@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -50,10 +49,6 @@ type managedServiceFake struct {
 }
 
 func newManagedServiceFake(t *testing.T) *managedServiceFake {
-	previous := managedServicePollInterval
-	managedServicePollInterval = 10 * time.Millisecond
-	t.Cleanup(func() { managedServicePollInterval = previous })
-
 	fake := &managedServiceFake{
 		routeFake: newRouteFake(t), reviews: map[string]map[string]any{}, instances: map[string]map[string]any{},
 		retirements: map[string]map[string]any{}, installOutcome: "serving", retirementOutcome: "retired",
@@ -259,7 +254,7 @@ func TestAccManagedServiceLifecycle(t *testing.T) {
 	fake := newManagedServiceFake(t)
 	var retirementsBeforeGuard int
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.live() != 0 {
@@ -340,7 +335,7 @@ func TestAccManagedServiceGuardedDestroySendsNothing(t *testing.T) {
 	fake := newManagedServiceFake(t)
 	var servedBefore int
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: managedServiceConfig(fake, false)},
@@ -368,7 +363,7 @@ func TestAccManagedServiceGuardedDestroySendsNothing(t *testing.T) {
 
 func TestAccManagedServiceReleasedIsGone(t *testing.T) {
 	fake := newManagedServiceFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: managedServiceConfig(fake, true)},
@@ -398,7 +393,7 @@ func TestAccManagedServiceFailures(t *testing.T) {
 	t.Run("failed install", func(t *testing.T) {
 		fake := newManagedServiceFake(t)
 		fake.installOutcome = "failed"
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: managedServiceConfig(fake, true), ExpectError: regexp.MustCompile("Managed service install failed")},
@@ -407,7 +402,7 @@ func TestAccManagedServiceFailures(t *testing.T) {
 	})
 	t.Run("retirement not completed", func(t *testing.T) {
 		fake := newManagedServiceFake(t)
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: managedServiceConfig(fake, true)},
@@ -427,7 +422,7 @@ func TestAccManagedServiceFailures(t *testing.T) {
 	t.Run("feature off", func(t *testing.T) {
 		fake := newManagedServiceFake(t)
 		fake.isApplicationsOff = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: managedServiceConfig(fake, true), ExpectError: regexp.MustCompile("Managed services not available")},
@@ -437,7 +432,7 @@ func TestAccManagedServiceFailures(t *testing.T) {
 	t.Run("refused confirm", func(t *testing.T) {
 		fake := newManagedServiceFake(t)
 		fake.isConfirmRefused = true
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: managedServiceConfig(fake, true), ExpectError: regexp.MustCompile("Unable to confirm managed service")},
@@ -458,7 +453,7 @@ func TestAccManagedServiceSlowInstallIsKept(t *testing.T) {
 		return strings.Replace(managedServiceConfig(fake, allowDataLoss), fmt.Sprintf("= %t\n}\n", allowDataLoss), fmt.Sprintf("= %t\n\n  timeouts {\n    create = \"50ms\"\n  }\n}\n", allowDataLoss), 1)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -500,7 +495,7 @@ func TestAccManagedServiceSlowInstallIsKept(t *testing.T) {
 func TestAccManagedServiceLostConfirmAnswerIsAdopted(t *testing.T) {
 	fake := newManagedServiceFake(t)
 	fake.isConfirmAnswerLost = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

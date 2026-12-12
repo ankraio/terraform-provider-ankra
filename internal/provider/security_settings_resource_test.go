@@ -96,7 +96,7 @@ resource "ankra_security_settings" "goals" {
   critical_fix_days = 7
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			// Only critical was configured at the end, so destroy writes its
@@ -166,7 +166,7 @@ resource "ankra_security_settings" "goals" {
   high_fix_days     = 60
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -216,7 +216,7 @@ resource "ankra_security_settings" "goals" {
 // are the ones in force already.
 func TestAccSecuritySettingsDestroyWritesNothingWhenUnchanged(t *testing.T) {
 	fake := newSecuritySettingsFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -245,7 +245,7 @@ func TestAccSecuritySettingsNeedsNoProject(t *testing.T) {
 		"platform": "11111111-1111-4111-8111-111111111111",
 		"shop":     "22222222-2222-4222-8222-222222222222",
 	}, &listings)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -264,7 +264,7 @@ func TestAccSecuritySettingsPlanTimeValidation(t *testing.T) {
 		`resource "ankra_security_settings" "goals" { critical_fix_days = 0 }`,
 		`resource "ankra_security_settings" "goals" { high_fix_days = 366 }`,
 	} {
-		resource.Test(t, resource.TestCase{
+		resource.ParallelTest(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + config,

@@ -36,7 +36,6 @@ resource "ankra_managed_cluster" "cloud" {
 // going production to development, and that any other options change still
 // replaces it. Placement is read from the managed status.
 func TestAccManagedClusterControlPlaneChangesInPlace(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.placement = map[string]any{
 		"state": "pending_spread", "reasons": []any{"hypervisor_spread"}, "since": "2026-11-30T08:00:00Z",
@@ -47,7 +46,7 @@ func TestAccManagedClusterControlPlaneChangesInPlace(t *testing.T) {
 	developmentOnOwnNetwork := managedAnkraCloudConfig(fake, `jsonencode({ control_plane = "development", private_network_id = "pn-1" })`)
 
 	var clusterID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -108,9 +107,8 @@ func TestAccManagedClusterControlPlaneChangesInPlace(t *testing.T) {
 // cluster is created once and deleted once, by the final destroy. A platform
 // that does not report placement leaves it null.
 func TestAccManagedClusterControlPlaneWithoutRouteFails(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -143,7 +141,7 @@ func TestAccManagedClusterControlPlaneWithoutRouteFails(t *testing.T) {
 // platform refuses it.
 func TestAccManagedClusterControlPlaneWithDevClusterRefused(t *testing.T) {
 	fake := newLanesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config:      managedAnkraCloudConfig(fake, `jsonencode({ control_plane = "production", dev_cluster = true })`),
@@ -157,12 +155,11 @@ func TestAccManagedClusterControlPlaneWithDevClusterRefused(t *testing.T) {
 // provider refused ends the wait at once instead of waiting out the create
 // timeout: the platform does not retry a refusal.
 func TestAccManagedClusterRefusedCreateFailsFast(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.managedStepErrorReads = 100000
 	fake.managedStepError = map[string]any{"step_name": "create_kubernetes_cluster",
 		"message": "Refused by the provider: the zone has no room for a production control plane"}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config:      managedCreateConfig(fake),
@@ -174,14 +171,13 @@ func TestAccManagedClusterRefusedCreateFailsFast(t *testing.T) {
 // TestAccManagedClusterStoppedSetupFailsFast pins that a create whose setup
 // stopped at a failed operation ends the wait at once and names it.
 func TestAccManagedClusterStoppedSetupFailsFast(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.managedStepErrorReads = 100000
 	fake.managedSetupStopped = map[string]any{
 		"execution_id": "33333333-0000-0000-0000-000000000003", "status": "failed", "error_excerpt": "invalid credential",
 		"stopped_at": "2026-11-30T08:00:00Z", "setup_attempts": 1, "setup_retry_paused": false, "setup_retries_paused_until": nil,
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config:      managedCreateConfig(fake),
@@ -210,10 +206,9 @@ resource "ankra_managed_cluster" "doks" {
 // TestAccManagedClusterCreateWarningsDoNotFail pins that the create's
 // warnings leave the create successful.
 func TestAccManagedClusterCreateWarningsDoNotFail(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.createWarnings = []any{map[string]any{"code": "credit_runway_short", "message": "Your credit lasts about 20 hours."}}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: managedAnkraCloudConfig(fake, `null`),

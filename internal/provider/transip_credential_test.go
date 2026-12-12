@@ -43,7 +43,7 @@ resource "ankra_transip_credential" "main" {
 	stateID := func(state *terraform.State) string { return state.RootModule().Resources[address].Primary.ID }
 	var firstID string
 
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(*terraform.State) error {
 			if len(fake.records) != 0 {

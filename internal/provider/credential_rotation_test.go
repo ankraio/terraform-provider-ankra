@@ -28,7 +28,7 @@ resource "ankra_upcloud_credential" "main" {
 }
 `, token)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration("token-one")},
@@ -85,7 +85,7 @@ resource "ankra_ovh_credential" "ovh" {
 }
 `, tokenSecret, tokenSecret)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration("secret-one")},
@@ -146,7 +146,7 @@ resource "ankra_scaleway_credential" "main" {
 }
 `, projectID)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration("project-one")},
@@ -215,7 +215,7 @@ resource "ankra_ssh_key_credential" "laptop" {
 			plancheck.ExpectResourceAction("ankra_ssh_key_credential.laptop", plancheck.ResourceActionUpdate),
 		},
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -279,7 +279,7 @@ resource "ankra_ssh_key_credential" "laptop" {
 			plancheck.ExpectResourceAction("ankra_ssh_key_credential.laptop", plancheck.ResourceActionUpdate),
 		},
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -350,7 +350,7 @@ resource "ankra_aws_keys_credential" "aws" {
 }
 `
 	morpheus := func() *credentialFakeRecord { return fake.recordNamed("morpheus", "morpheus") }
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -436,7 +436,7 @@ resource "ankra_proxmox_credential" "lab" {
 }
 `, apiURL)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -540,7 +540,7 @@ resource "ankra_hetzner_credential" "invalid" {
 	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
 			fake := newCredentialFake(t)
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{

@@ -45,7 +45,7 @@ provider "ankra" {
 data "ankra_clusters" "all" {}
 `, fake.server.URL, testOrganisationID, testProjectID)
 
-	testingresource.Test(t, testingresource.TestCase{
+	testingresource.ParallelTest(t, testingresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testingresource.TestStep{
 			{
@@ -74,6 +74,8 @@ data "ankra_clusters" "all" {}
 }
 
 func TestAccProviderRejectsScopeSlugs(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 
 	for _, attribute := range []string{"organisation_id", "project_id"} {
