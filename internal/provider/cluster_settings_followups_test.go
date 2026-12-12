@@ -660,6 +660,8 @@ func TestAddonSettingsToAPI(t *testing.T) {
 // by project slug, every request of the new resources carries the project's
 // ID, and a destroy without refresh does not read the slug as a scope move.
 func TestAccClusterFollowupResourcesResolveProjectSlug(t *testing.T) {
+	t.Parallel()
+
 	const projectID = "7d3f0c1e-2222-4333-8444-955556666777"
 	fake := newClusterSettingsFake(t)
 	fake.addFollowupRoutes(t)
@@ -694,7 +696,7 @@ resource "ankra_stack_backup_protection" "shop" {
 		fake   *routeFake
 		config string
 	}{{fake.routeFake, settingsConfig}, {protection.routeFake, protectionConfig}} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{Config: testCase.config},

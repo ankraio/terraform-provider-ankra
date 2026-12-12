@@ -576,6 +576,8 @@ resource "ankra_stack_profile_version" "second" {
 }
 
 func TestAccStackProfileRejectsInvalidConfigAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	for _, config := range []string{
 		`resource "ankra_stack_profile" "bad" {
@@ -590,7 +592,7 @@ func TestAccStackProfileRejectsInvalidConfigAtPlan(t *testing.T) {
   content_type   = "image/gif"
 }`,
 	} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + config,

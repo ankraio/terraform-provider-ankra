@@ -334,13 +334,15 @@ resource "ankra_cost_rate_card" "lab" {
 }
 
 func TestAccCostRateCardValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newCostRateCardFake(t)
 	for name, attributes := range map[string]string{
 		"Rate card prices nothing": `currency = "usd"`,
 		"Invalid amount":           "currency = \"usd\"\n  vcpu_monthly_amount = \"-1\"",
 		"Invalid value":            "currency = \"btc\"\n  vcpu_monthly_amount = \"1\"",
 	} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + "resource \"ankra_cost_rate_card\" \"bad\" {\n  " + attributes + "\n}\n",

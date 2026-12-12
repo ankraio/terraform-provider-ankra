@@ -719,12 +719,14 @@ resource "ankra_ssh_key_credential" "generated" {
 }
 
 func TestAccSSHKeyCredentialRejectsAmbiguousConfig(t *testing.T) {
+	t.Parallel()
+
 	fake := newCredentialFake(t)
 	for _, settings := range []string{
 		"ssh_public_key = \"ssh-ed25519 AAAA\"\n  generate = true",
 		"generate = false",
 	} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{
 				{

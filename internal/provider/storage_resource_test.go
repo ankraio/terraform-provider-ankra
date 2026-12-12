@@ -402,6 +402,8 @@ resource "ankra_backup_vault" "own" {
 }
 
 func TestAccBackupVaultRejectsInvalidConfigAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	for _, body := range []string{
 		`name = "Production"
@@ -425,7 +427,7 @@ func TestAccBackupVaultRejectsInvalidConfigAtPlan(t *testing.T) {
 		`name = "ok"
   credential_id = "11111111-0000-0000-0000-000000000001"`,
 	} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + "resource \"ankra_backup_vault\" \"bad\" {\n  " + body + "\n}\n",

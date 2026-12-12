@@ -259,12 +259,14 @@ resource "ankra_security_settings" "goals" {
 }
 
 func TestAccSecuritySettingsPlanTimeValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newSecuritySettingsFake(t)
 	for _, config := range []string{
 		`resource "ankra_security_settings" "goals" { critical_fix_days = 0 }`,
 		`resource "ankra_security_settings" "goals" { high_fix_days = 366 }`,
 	} {
-		resource.ParallelTest(t, resource.TestCase{
+		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 			Steps: []resource.TestStep{{
 				Config:      fake.providerBlock() + config,
