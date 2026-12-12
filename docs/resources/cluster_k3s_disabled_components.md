@@ -3,12 +3,12 @@
 page_title: "ankra_cluster_k3s_disabled_components Resource - ankra"
 subcategory: ""
 description: |-
-  The k3s packaged components the platform keeps disabled on a running k3s cluster Ankra provisions (ankra cluster k3s-disabled-components set), on top of the provider shape's own defaults, for example traefik on a cluster that brings its own ingress. A change is reconciled within minutes by restarting k3s on one control plane at a time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Destroy leaves the list as it is, so a component kept off stays off.
+  The k3s packaged components the platform keeps disabled on a running k3s cluster Ankra provisions (ankra cluster k3s-disabled-components set), on top of the provider shape's own defaults, for example traefik on a cluster that brings its own ingress. A change is reconciled within minutes by restarting k3s on one control plane at a time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Creating the resource adopts the stored list when it matches and writes nothing, and is refused when another list is stored: import it first. Destroy leaves the list as it is, so a component kept off stays off.
 ---
 
 # ankra_cluster_k3s_disabled_components (Resource)
 
-The k3s packaged components the platform keeps disabled on a running k3s cluster Ankra provisions (`ankra cluster k3s-disabled-components set`), on top of the provider shape's own defaults, for example `traefik` on a cluster that brings its own ingress. A change is reconciled within minutes by restarting k3s on one control plane at a time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Destroy leaves the list as it is, so a component kept off stays off.
+The k3s packaged components the platform keeps disabled on a running k3s cluster Ankra provisions (`ankra cluster k3s-disabled-components set`), on top of the provider shape's own defaults, for example `traefik` on a cluster that brings its own ingress. A change is reconciled within minutes by restarting k3s on one control plane at a time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Creating the resource adopts the stored list when it matches and writes nothing, and is refused when another list is stored: import it first. Destroy leaves the list as it is, so a component kept off stays off.
 
 ## Example Usage
 

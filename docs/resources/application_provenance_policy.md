@@ -3,12 +3,12 @@
 page_title: "ankra_application_provenance_policy Resource - ankra"
 subcategory: ""
 description: |-
-  An application's own deploy provenance mode (ankra application provenance set), which wins over the organisation's default: off, warn (deploy and file a finding for an image without verified provenance) or enforce (refuse such a deploy and pin verified images to their digest). Setting it needs security.manage. Verifying a deploy's provenance stays imperative (ankra application provenance verify). Destroy leaves the mode as it is.
+  An application's own deploy provenance mode (ankra application provenance set), which wins over the organisation's default: off, warn (deploy and file a finding for an image without verified provenance) or enforce (refuse such a deploy and pin verified images to their digest). Setting it needs security.manage. Verifying a deploy's provenance stays imperative (ankra application provenance verify). Creating the resource over an application with its own mode adopts it when it matches and writes nothing, and is refused when it differs: import it first. Destroy leaves the mode as it is.
 ---
 
 # ankra_application_provenance_policy (Resource)
 
-An application's own deploy provenance mode (`ankra application provenance set`), which wins over the organisation's default: `off`, `warn` (deploy and file a finding for an image without verified provenance) or `enforce` (refuse such a deploy and pin verified images to their digest). Setting it needs `security.manage`. Verifying a deploy's provenance stays imperative (`ankra application provenance verify`). Destroy leaves the mode as it is.
+An application's own deploy provenance mode (`ankra application provenance set`), which wins over the organisation's default: `off`, `warn` (deploy and file a finding for an image without verified provenance) or `enforce` (refuse such a deploy and pin verified images to their digest). Setting it needs `security.manage`. Verifying a deploy's provenance stays imperative (`ankra application provenance verify`). Creating the resource over an application with its own mode adopts it when it matches and writes nothing, and is refused when it differs: import it first. Destroy leaves the mode as it is.
 
 ## Example Usage
 

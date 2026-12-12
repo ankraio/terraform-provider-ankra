@@ -39,6 +39,11 @@ type clusterOperationsFake struct {
 	zones          []string
 	ovhModels      []string
 	hasMetrics     bool
+	// environmentWrites, retentionWrites and loadBalancerWrites count the
+	// writes of those settings.
+	environmentWrites  int
+	retentionWrites    int
+	loadBalancerWrites int
 }
 
 func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
@@ -70,6 +75,7 @@ func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.environments[request.PathValue("cluster_id")], _ = body["environment"].(string)
+		fake.environmentWrites++
 		answer := map[string]any{"environment": body["environment"]}
 		if criticality, set := body["criticality"].(string); set {
 			fake.criticality = criticality
@@ -92,6 +98,7 @@ func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
 		decodeJSON(t, request, &body)
 		days, _ := body["retention_days"].(float64)
 		fake.retentionDays = int(days)
+		fake.retentionWrites++
 		writeJSON(t, writer, http.StatusOK, retentionView(request.PathValue("cluster_id")))
 	})
 	zoneView := func() map[string]any {
@@ -156,6 +163,7 @@ func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
 		decodeJSON(t, request, &body)
 		previous := fake.loadBalancer
 		fake.loadBalancer = body["load_balancer_plan"]
+		fake.loadBalancerWrites++
 		writeJSON(t, writer, http.StatusOK, map[string]any{"load_balancer_plan": fake.loadBalancer, "previous_load_balancer_plan": previous, "changed": true, "resource_ids": []string{}})
 	})
 	fake.handle("PUT /api/v1/clusters/upcloud/{cluster_id}/gateway-plan", func(writer http.ResponseWriter, request *http.Request) {

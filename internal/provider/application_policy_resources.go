@@ -27,6 +27,7 @@ var (
 	_ resource.ResourceWithConfigure   = (*applicationDatabaseBackupResource)(nil)
 	_ resource.ResourceWithConfigure   = (*applicationProvenancePolicyResource)(nil)
 	_ resource.ResourceWithConfigure   = (*pipelineWorkspaceProfilesResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*pipelineWorkspaceProfilesResource)(nil)
 )
 
 // applicationSettingIDAttributes are the id and application_id of a
@@ -78,7 +79,9 @@ func (backup *applicationDatabaseBackupResource) Schema(_ context.Context, _ res
 	idAttribute, applicationIDAttribute := applicationSettingIDAttributes()
 	response.Schema = schema.Schema{
 		MarkdownDescription: "An application's database backup default (`ankra application database-backup set`): whether the database " +
-			"the application ships is protected by default where it is deployed. Setting it needs `backups.manage`. Destroy leaves " +
+			"the application ships is protected by default where it is deployed. Setting it needs `backups.manage`. Creating the " +
+			"resource adopts the stored default when it matches and writes nothing, and is refused when it differs: import it " +
+			"first. Destroy leaves " +
 			"the default as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":             idAttribute,
@@ -96,12 +99,31 @@ func (backup *applicationDatabaseBackupResource) Schema(_ context.Context, _ res
 }
 
 func (backup *applicationDatabaseBackupResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := backup.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan applicationDatabaseBackupModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if backup.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, backup.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
 	}
+	applicationID := plan.ApplicationID.ValueString()
+	stored, readError := apiClient.GetApplicationDatabaseBackup(ctx, applicationID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the database backup default", readError.Error())
+		return
+	}
+	var changes storedSettingChanges
+	changes.add("enabled", boolSetting(stored.Enabled), boolSetting(plan.Enabled.ValueBool()))
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a database backup default for application "+applicationID,
+		"terraform import <address> "+applicationID, changes, false) {
+		return
+	}
+	plan.ID = plan.ApplicationID
+	plan.DatabaseStatus = types.StringValue(stored.DatabaseStatus)
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (backup *applicationDatabaseBackupResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
@@ -191,7 +213,9 @@ func (policy *applicationProvenancePolicyResource) Schema(_ context.Context, _ r
 		MarkdownDescription: "An application's own deploy provenance mode (`ankra application provenance set`), which wins over the " +
 			"organisation's default: `off`, `warn` (deploy and file a finding for an image without verified provenance) or " +
 			"`enforce` (refuse such a deploy and pin verified images to their digest). Setting it needs `security.manage`. " +
-			"Verifying a deploy's provenance stays imperative (`ankra application provenance verify`). Destroy leaves the mode as it is.",
+			"Verifying a deploy's provenance stays imperative (`ankra application provenance verify`). Creating the resource over " +
+			"an application with its own mode adopts it when it matches and writes nothing, and is refused when it differs: " +
+			"import it first. Destroy leaves the mode as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":             idAttribute,
 			"application_id": applicationIDAttribute,
@@ -209,12 +233,37 @@ func (policy *applicationProvenancePolicyResource) Schema(_ context.Context, _ r
 }
 
 func (policy *applicationProvenancePolicyResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := policy.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan applicationProvenancePolicyModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if policy.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, policy.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
 	}
+	applicationID := plan.ApplicationID.ValueString()
+	stored, readError := apiClient.GetApplicationProvenancePolicy(ctx, applicationID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the application's provenance mode", readError.Error())
+		return
+	}
+	var changes storedSettingChanges
+	if stored.ApplicationMode != nil {
+		changes.add("mode", quotedSetting(stored.ApplicationMode), knownStringSetting(plan.Mode))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a provenance mode for application "+applicationID,
+		"terraform import <address> "+applicationID, changes, false) {
+		return
+	}
+	if stored.ApplicationMode != nil {
+		plan.ID = plan.ApplicationID
+		plan.EffectiveMode = types.StringValue(stored.Mode)
+	} else if !policy.write(ctx, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (policy *applicationProvenancePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
@@ -307,7 +356,10 @@ func (profiles *pipelineWorkspaceProfilesResource) Schema(_ context.Context, _ r
 			"workspace kind, the image, size, setup steps, tools and service sidecars an AI workspace of that kind runs. The " +
 			"resource owns the repository's whole set and replaces it on every change; the platform validates each profile as a " +
 			"workspace would be rendered from it. A running workspace picks a change up at its next bring-up. Managing profiles " +
-			"needs `workspaces.manage`. Destroy clears the profiles, so workspaces take their image from the repository's pipeline again.",
+			"needs `workspaces.manage`. Creating the resource over profiles already stored adopts them when they match and writes " +
+			"nothing, and is refused when they differ, without showing either: import it first. The plan warns when a change " +
+			"replaces them, because their values are not shown. Destroy clears the profiles, so workspaces take their image from " +
+			"the repository's pipeline again.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "The repository id.",
@@ -332,11 +384,54 @@ func (profiles *pipelineWorkspaceProfilesResource) Schema(_ context.Context, _ r
 }
 
 func (profiles *pipelineWorkspaceProfilesResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := profiles.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan pipelineWorkspaceProfilesModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if profiles.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, profiles.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	repositoryID := plan.RepositoryID.ValueString()
+	stored, readError := apiClient.GetWorkspaceProfiles(ctx, repositoryID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the workspace profiles", readError.Error())
+		return
+	}
+	isStored := len(stored) > 0 && !sameJSON(stored, []byte(`{}`)) && !sameJSON(stored, []byte(`null`))
+	var changes storedSettingChanges
+	if isStored && !sameJSON(stored, []byte(plan.ProfilesJSON.ValueString())) {
+		changes.add("profiles_json", "stored", "configured")
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "workspace profiles for pipeline repository "+repositoryID,
+		"terraform import <address> "+repositoryID, changes, true) {
+		return
+	}
+	if isStored {
+		plan.ID = plan.RepositoryID
+	} else if !profiles.write(ctx, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
+}
+
+// ModifyPlan warns when a change replaces the profiles: they are sensitive,
+// so the plan does not show what changes.
+func (profiles *pipelineWorkspaceProfilesResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state pipelineWorkspaceProfilesModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() || plan.ProfilesJSON.IsUnknown() {
+		return
+	}
+	if !sameJSON([]byte(plan.ProfilesJSON.ValueString()), []byte(state.ProfilesJSON.ValueString())) {
+		response.Diagnostics.AddAttributeWarning(path.Root("profiles_json"), "Workspace profiles change",
+			"The apply replaces the repository's workspace profiles. The plan does not show the values, because they are sensitive.")
 	}
 }
 

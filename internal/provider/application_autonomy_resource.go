@@ -25,6 +25,7 @@ var (
 	_ resource.Resource                = (*applicationAutonomyResource)(nil)
 	_ resource.ResourceWithConfigure   = (*applicationAutonomyResource)(nil)
 	_ resource.ResourceWithImportState = (*applicationAutonomyResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*applicationAutonomyResource)(nil)
 )
 
 type applicationAutonomyResource struct {
@@ -40,6 +41,7 @@ type applicationAutonomyModel struct {
 	AutoFixBuilds               types.Bool   `tfsdk:"auto_fix_builds"`
 	SetupPullRequestAutoMerge   types.String `tfsdk:"setup_pull_request_auto_merge"`
 	SetupPullRequestAutoMergeOn types.Bool   `tfsdk:"setup_pull_request_auto_merge_effective"`
+	WidenedByAdmin              types.Bool   `tfsdk:"widened_by_admin"`
 }
 
 // NewApplicationAutonomyResource returns the ankra_application_autonomy
@@ -89,9 +91,10 @@ func (autonomy *applicationAutonomyResource) Schema(_ context.Context, _ resourc
 			"level for every area, per-area levels and limits on what Ankra may do unasked, plus automatic build fixing and setup " +
 			"pull request auto-merge. `level`, `areas` and `limits` always report the stored layer. A change replaces the layer as " +
 			"a whole and sends the layer the last refresh saw as the expected one, so a layer changed between plan and apply is " +
-			"refused rather than overwritten. Creating the resource over a stored layer that holds a level, area or limit the " +
-			"configuration does not set is refused, and the error names each one with its stored value: import it first, so the " +
-			"plan shows what would change. Asking for more than the organisation " +
+			"refused rather than overwritten. Creating the resource adopts the stored layer and settings when the configuration " +
+			"matches them and writes nothing; when a level, area, limit or setting differs, is left out or is added to a stored " +
+			"layer, the create is refused and the error names each one as `stored -> configured`: import it first, so the plan " +
+			"shows what would change. Removing the layer's level, areas or limits stays imperative (`ankra application autonomy set`). Asking for more than the organisation " +
 			"allows needs an organisation admin. Each setting is written only when it changes. Pausing Ankra for an application " +
 			"stays imperative (`ankra application autonomy pause`). Destroy leaves every setting as it is.",
 		Attributes: attributes,
@@ -109,15 +112,52 @@ func (autonomy *applicationAutonomyResource) Create(ctx context.Context, request
 		return
 	}
 	applicationID := plan.ApplicationID.ValueString()
-	importCommand := "terraform import <address> " + applicationID
-	if !autonomyLayerCreate(ctx, applicationAutonomyStore(apiClient, applicationID), applicationAutonomyParts(&plan), importCommand,
-		response.Private, &response.Diagnostics) {
+	store := applicationAutonomyStore(apiClient, applicationID)
+	stored, changes, isRead := autonomyLayerReadStored(ctx, store, applicationAutonomyParts(&plan), &response.Diagnostics)
+	if !isRead {
 		return
 	}
-	if autonomy.writeSettings(ctx, apiClient, &plan, nil, &response.Diagnostics) {
+	current := applicationAutonomyModel{ApplicationID: plan.ApplicationID}
+	if !autonomy.readSettings(ctx, apiClient, &current, &response.Diagnostics) {
+		return
+	}
+	if !plan.AutoFixBuilds.IsUnknown() {
+		changes.add("auto_fix_builds", boolSetting(current.AutoFixBuilds.ValueBool()), boolSetting(plan.AutoFixBuilds.ValueBool()))
+	}
+	if !plan.SetupPullRequestAutoMerge.IsUnknown() && current.SetupPullRequestAutoMerge.ValueString() != "organisation" {
+		changes.add("setup_pull_request_auto_merge", knownStringSetting(current.SetupPullRequestAutoMerge), knownStringSetting(plan.SetupPullRequestAutoMerge))
+	}
+	importCommand := "terraform import <address> " + applicationID
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a \"who runs it\" layer or settings for application "+applicationID,
+		importCommand, changes, false) {
+		return
+	}
+	isWritten, isAdopted := autonomyLayerAdoptOrWrite(ctx, store, applicationAutonomyParts(&plan), stored, response.Private, &response.Diagnostics)
+	if !isAdopted {
+		return
+	}
+	var written []string
+	if isWritten {
+		written = append(written, "the application's \"who runs it\" layer")
+	}
+	if autonomy.writeSettings(ctx, apiClient, &plan, &current, written, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 		response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 	}
+}
+
+// ModifyPlan warns when the layer changes.
+func (autonomy *applicationAutonomyResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state applicationAutonomyModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	autonomyLayerWarnOnChange(applicationAutonomyParts(&plan), applicationAutonomyParts(&state), &response.Diagnostics)
 }
 
 func (autonomy *applicationAutonomyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
@@ -132,28 +172,36 @@ func (autonomy *applicationAutonomyResource) Update(ctx context.Context, request
 		return
 	}
 	store := applicationAutonomyStore(apiClient, plan.ApplicationID.ValueString())
-	if !autonomyLayerUpdate(ctx, store, applicationAutonomyParts(&plan), applicationAutonomyParts(&state), request.Private, response.Private, &response.Diagnostics) {
+	isWritten, isUpdated := autonomyLayerUpdate(ctx, store, applicationAutonomyParts(&plan), applicationAutonomyParts(&state), request.Private,
+		response.Private, &response.Diagnostics)
+	if !isUpdated {
 		return
 	}
-	if autonomy.writeSettings(ctx, apiClient, &plan, &state, &response.Diagnostics) {
+	var written []string
+	if isWritten {
+		written = append(written, "the application's \"who runs it\" layer")
+	}
+	if autonomy.writeSettings(ctx, apiClient, &plan, &state, written, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}
 }
 
 // writeSettings applies the build-fixing and setup auto-merge settings that
-// changed from state (every configured one on create) and reads them back.
+// changed from state, or on create from what is stored, and reads them back.
+// written names what this apply already changed, for an error.
 func (autonomy *applicationAutonomyResource) writeSettings(ctx context.Context, apiClient *client.Client, plan, state *applicationAutonomyModel,
-	diagnostics *diag.Diagnostics) bool {
+	written []string, diagnostics *diag.Diagnostics) bool {
 	applicationID := plan.ApplicationID.ValueString()
-	if !plan.AutoFixBuilds.IsUnknown() && (state == nil || !plan.AutoFixBuilds.Equal(state.AutoFixBuilds)) {
+	if !plan.AutoFixBuilds.IsUnknown() && !plan.AutoFixBuilds.Equal(state.AutoFixBuilds) {
 		if setError := apiClient.SetApplicationAutoFixBuilds(ctx, applicationID, plan.AutoFixBuilds.ValueBool()); setError != nil {
-			diagnostics.AddError("Unable to set automatic build fixing", setError.Error())
+			diagnostics.AddError("Unable to set automatic build fixing", alreadyWritten(setError.Error(), written))
 			return false
 		}
+		written = append(written, "automatic build fixing")
 	}
-	if !plan.SetupPullRequestAutoMerge.IsUnknown() && (state == nil || !plan.SetupPullRequestAutoMerge.Equal(state.SetupPullRequestAutoMerge)) {
+	if !plan.SetupPullRequestAutoMerge.IsUnknown() && !plan.SetupPullRequestAutoMerge.Equal(state.SetupPullRequestAutoMerge) {
 		if _, setError := apiClient.SetApplicationSetupAutoMerge(ctx, applicationID, setupAutoMergeChoice(plan.SetupPullRequestAutoMerge.ValueString())); setError != nil {
-			diagnostics.AddError("Unable to set setup pull request auto-merge", setError.Error())
+			diagnostics.AddError("Unable to set setup pull request auto-merge", alreadyWritten(setError.Error(), written))
 			return false
 		}
 	}
@@ -209,7 +257,7 @@ func (autonomy *applicationAutonomyResource) Read(ctx context.Context, request r
 }
 
 func applicationAutonomyParts(model *applicationAutonomyModel) autonomyLayerParts {
-	return autonomyLayerParts{Level: &model.Level, Areas: &model.Areas, Limits: &model.Limits}
+	return autonomyLayerParts{Level: &model.Level, Areas: &model.Areas, Limits: &model.Limits, WidenedByAdmin: &model.WidenedByAdmin}
 }
 
 func applicationAutonomyStore(apiClient *client.Client, applicationID string) autonomyLayerStore {
@@ -225,7 +273,10 @@ func applicationAutonomyStore(apiClient *client.Client, applicationID string) au
 
 // Delete leaves every setting as it is: resetting the layer or the flags
 // could widen what Ankra does unasked.
-func (autonomy *applicationAutonomyResource) Delete(_ context.Context, _ resource.DeleteRequest, _ *resource.DeleteResponse) {
+func (autonomy *applicationAutonomyResource) Delete(_ context.Context, _ resource.DeleteRequest, response *resource.DeleteResponse) {
+	response.Diagnostics.AddWarning("Who runs it left in place",
+		"Destroy does not change the application's \"who runs it\" layer, automatic build fixing or setup pull request auto-merge: "+
+			"resetting them could widen what Ankra does unasked. Change them with ankra application autonomy set if they should change.")
 }
 
 // ImportState imports by application id; the read records the stored layer.

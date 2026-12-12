@@ -43,6 +43,10 @@ type applicationOperationsFake struct {
 	applicationMode    any
 	workspaceProfiles  json.RawMessage
 	environmentMissing bool
+	autoFixWrites      int
+	backupWrites       int
+	provenanceWrites   int
+	profileWrites      int
 }
 
 func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
@@ -59,6 +63,11 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 	storeLayer := func(writer http.ResponseWriter, request *http.Request, stored any, keep func(map[string]any)) {
 		var body map[string]any
 		decodeJSON(t, request, &body)
+		if _, isNamed := body["expected"]; !isNamed {
+			t.Errorf("an autonomy layer write without expected is unconditional on the platform: %v", body)
+			writeJSON(t, writer, http.StatusUnprocessableEntity, map[string]any{"detail": "expected is required"})
+			return
+		}
 		expected, _ := json.Marshal(body["expected"])
 		current, _ := json.Marshal(stored)
 		if string(expected) != string(current) {
@@ -104,6 +113,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.autoFixBuilds, _ = body["enabled"].(bool)
+		fake.autoFixWrites++
 		writeJSON(t, writer, http.StatusOK, map[string]any{"enabled": fake.autoFixBuilds})
 	})
 	setupView := func() map[string]any {
@@ -176,6 +186,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.databaseBackup, _ = body["enabled"].(bool)
+		fake.backupWrites++
 		writeJSON(t, writer, http.StatusOK, backupsView())
 	})
 	provenanceView := func() map[string]any {
@@ -193,6 +204,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.applicationMode = body["mode"]
+		fake.provenanceWrites++
 		writeJSON(t, writer, http.StatusOK, provenanceView())
 	})
 	profilesPath := "/api/v1/org/pipeline-repositories/{repository_id}/workspace-profiles"
@@ -205,6 +217,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 		}
 		decodeJSON(t, request, &body)
 		fake.workspaceProfiles = body.Profiles
+		fake.profileWrites++
 		writeJSON(t, writer, http.StatusOK, map[string]any{"repository_id": operationsFakeRepositoryID, "profiles": fake.workspaceProfiles})
 	})
 	return fake
@@ -212,6 +225,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 
 func TestAccApplicationAutonomyLifecycle(t *testing.T) {
 	fake := newApplicationOperationsFake(t)
+	fake.autoFixBuilds = false
 	config := func(areas, setup string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_application_autonomy" "web" {
@@ -349,6 +363,7 @@ resource "ankra_application_environment" "production" {
 
 func TestAccApplicationBackupProvenanceAndWorkspaceProfiles(t *testing.T) {
 	fake := newApplicationOperationsFake(t)
+	fake.databaseBackup = true
 	config := func(mode, image string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_application_database_backup" "web" {
@@ -414,30 +429,41 @@ func TestAccApplicationAutonomyRefusesToDropAStoredLayer(t *testing.T) {
 	fake := newApplicationOperationsFake(t)
 	fake.applicationLayer = map[string]any{"level": "together", "areas": map[string]any{}, "limits": map[string]any{"may_change_data": false},
 		"widened_by_admin": false}
-	config := func(limits string) string {
+	config := func(level, limits string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_application_autonomy" "web" {
   application_id = %q
-  level          = "ankra_runs_it"
+  level          = %q
 %s
 }
-`, operationsFakeApplicationID, limits)
+`, operationsFakeApplicationID, level, limits)
+	}
+	nothingWritten := func() {
+		if len(fake.layerWrites) != 0 || fake.applicationLayer["level"] != "together" {
+			t.Errorf("a refused create must write nothing: %v, stored %v", fake.layerWrites, fake.applicationLayer)
+		}
 	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config:      config(""),
-				ExpectError: regexp.MustCompile(`(?s)A stored autonomy layer already exists.*terraform import`),
+				Config:      config("ankra_runs_it", ""),
+				ExpectError: regexp.MustCompile(`(?s)Stored settings differ.*level: "together" -> "ankra_runs_it".*limits\.may_change_data: false -> \(not set\).*terraform\s+import`),
 			},
 			{
-				Config: config("  limits = { may_change_data = false }"),
+				PreConfig:   nothingWritten,
+				Config:      config("ankra_runs_it", "  limits = { may_change_data = false }"),
+				ExpectError: regexp.MustCompile(`(?s)Stored settings differ.*level: "together" -> "ankra_runs_it"`),
+			},
+			{
+				PreConfig: nothingWritten,
+				Config:    config("together", "  limits = { may_change_data = false }"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "limits.may_change_data", "false"),
-					resource.TestCheckNoResourceAttr("ankra_application_autonomy.web", "areas"),
+					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "level", "together"),
+					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "widened_by_admin", "false"),
 					func(_ *terraform.State) error {
-						if len(fake.layerWrites) != 1 || fake.layerWrites[0]["expected"] == nil {
-							return fmt.Errorf("the create must start from the stored layer, wrote %v", fake.layerWrites)
+						if len(fake.layerWrites) != 0 || fake.autoFixWrites != 0 || fake.setupWrites != 0 {
+							return fmt.Errorf("a create that matches what is stored must adopt it without writing: %v", fake.layerWrites)
 						}
 						return nil
 					},
@@ -462,7 +488,7 @@ resource "ankra_application_autonomy" "web" {
   level           = "together"
   areas           = %s
   limits          = %s
-  auto_fix_builds = false
+  auto_fix_builds = true
 }
 `, operationsFakeApplicationID, areas, limits)
 	}
@@ -479,13 +505,13 @@ resource "ankra_application_autonomy" "web" {
 			{
 				Config: config(`{ ship_changes = "ankra_runs_it" }`, everyLimit),
 				ExpectError: regexp.MustCompile(
-					`(?s)A stored autonomy layer already exists.*areas\.keep_it_safe = "you_run_it".*terraform\s+import`),
+					`(?s)Stored settings differ.*areas\.keep_it_safe: "you_run_it" -> \(not set\).*terraform\s+import`),
 			},
 			{
 				PreConfig: nothingWritten,
 				Config:    config(everyArea, `{ may_change_data = false }`),
 				ExpectError: regexp.MustCompile(
-					`(?s)A stored autonomy layer already exists.*limits\.production_downtime_seconds = 0.*terraform\s+import`),
+					`(?s)Stored settings differ.*limits\.production_downtime_seconds: 0 -> \(not set\).*terraform\s+import`),
 			},
 			{
 				PreConfig: nothingWritten,
@@ -494,8 +520,8 @@ resource "ankra_application_autonomy" "web" {
 					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "areas.keep_it_safe", "you_run_it"),
 					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "limits.production_downtime_seconds", "0"),
 					func(_ *terraform.State) error {
-						if len(fake.layerWrites) != 1 || fake.layerWrites[0]["expected"] == nil {
-							return fmt.Errorf("the create must start from the stored layer, wrote %v", fake.layerWrites)
+						if len(fake.layerWrites) != 0 || fake.autoFixWrites != 0 {
+							return fmt.Errorf("a create that matches what is stored must adopt it without writing: %v", fake.layerWrites)
 						}
 						return nil
 					},
@@ -564,7 +590,7 @@ resource "ankra_application_environment" "production" {
 			{
 				Config: config(`{ ship_changes = "ankra_runs_it" }`, `{ may_change_data = false }`),
 				ExpectError: regexp.MustCompile(
-					`(?s)A stored autonomy layer already exists.*areas\.keep_it_safe = "you_run_it".*limits\.monthly_cost_increase_cents = 5000.*terraform\s+import`),
+					`(?s)Stored settings differ.*areas\.keep_it_safe: "you_run_it" -> \(not set\).*limits\.monthly_cost_increase_cents: 5000 -> \(not set\).*terraform\s+import`),
 			},
 			{
 				PreConfig: func() {
@@ -575,8 +601,8 @@ resource "ankra_application_environment" "production" {
 				Config: config(`{ ship_changes = "ankra_runs_it", keep_it_safe = "you_run_it" }`,
 					`{ may_change_data = false, monthly_cost_increase_cents = 5000 }`),
 				Check: func(_ *terraform.State) error {
-					if len(fake.layerWrites) != 1 || fake.renames != 1 {
-						return fmt.Errorf("the create must write the layer and the name once: %v, %d renames", fake.layerWrites, fake.renames)
+					if len(fake.layerWrites) != 0 || fake.renames != 1 {
+						return fmt.Errorf("the create must adopt the matching layer and rename once: %v, %d renames", fake.layerWrites, fake.renames)
 					}
 					return nil
 				},

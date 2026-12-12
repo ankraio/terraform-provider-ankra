@@ -3,12 +3,12 @@
 page_title: "ankra_application_database_backup Resource - ankra"
 subcategory: ""
 description: |-
-  An application's database backup default (ankra application database-backup set): whether the database the application ships is protected by default where it is deployed. Setting it needs backups.manage. Destroy leaves the default as it is.
+  An application's database backup default (ankra application database-backup set): whether the database the application ships is protected by default where it is deployed. Setting it needs backups.manage. Creating the resource adopts the stored default when it matches and writes nothing, and is refused when it differs: import it first. Destroy leaves the default as it is.
 ---
 
 # ankra_application_database_backup (Resource)
 
-An application's database backup default (`ankra application database-backup set`): whether the database the application ships is protected by default where it is deployed. Setting it needs `backups.manage`. Destroy leaves the default as it is.
+An application's database backup default (`ankra application database-backup set`): whether the database the application ships is protected by default where it is deployed. Setting it needs `backups.manage`. Creating the resource adopts the stored default when it matches and writes nothing, and is refused when it differs: import it first. Destroy leaves the default as it is.
 
 ## Example Usage
 

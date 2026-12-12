@@ -54,9 +54,10 @@ type autonomyLimitsModel struct {
 // autonomyLayerParts are the level, areas and limits of one stored layer as
 // a resource holds them.
 type autonomyLayerParts struct {
-	Level  *types.String
-	Areas  *types.Map
-	Limits *types.Object
+	Level          *types.String
+	Areas          *types.Map
+	Limits         *types.Object
+	WidenedByAdmin *types.Bool
 }
 
 // autonomyLayerStore reads and replaces one stored layer: an application's
@@ -92,6 +93,7 @@ func autonomyLayerAttributes(subject string) map[string]schema.Attribute {
 			MarkdownDescription: "Limits on what Ankra may do unasked.",
 			Optional:            true,
 			Computed:            true,
+			Validators:          []validator.Object{autonomyLimitsValidator{}},
 			PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 			Attributes: map[string]schema.Attribute{
 				"monthly_cost_increase_cents": schema.Int64Attribute{
@@ -108,56 +110,51 @@ func autonomyLayerAttributes(subject string) map[string]schema.Attribute {
 				},
 			},
 		},
+		"widened_by_admin": schema.BoolAttribute{
+			MarkdownDescription: "Whether the stored layer was written by an organisation administrator while it asked for more than the " +
+				"organisation allows, which is what lets it take effect.",
+			Computed: true,
+		},
 	}
 }
 
-// autonomyLayerReadForCreate reads the stored layer a create starts from. A
-// stored level, area or limit the configuration does not set is refused,
-// because writing the configured layer would silently drop it: the user
-// imports the layer instead.
-func autonomyLayerReadForCreate(ctx context.Context, store autonomyLayerStore, parts autonomyLayerParts, importCommand string,
-	diagnostics *diag.Diagnostics) (*client.AutonomyLayer, bool) {
+// autonomyLayerReadStored reads the stored layer a create starts from and
+// what the configured parts would change in it.
+func autonomyLayerReadStored(ctx context.Context, store autonomyLayerStore, parts autonomyLayerParts,
+	diagnostics *diag.Diagnostics) (*client.AutonomyLayer, storedSettingChanges, bool) {
 	stored, readError := store.read(ctx)
 	if readError != nil {
 		diagnostics.AddError("Unable to read the stored autonomy layer", readError.Error())
-		return nil, false
+		return nil, nil, false
 	}
-	if missing := autonomyLayerMissingSettings(parts, stored); len(missing) > 0 {
-		diagnostics.AddError("A stored autonomy layer already exists",
-			"The platform already stores a \"who runs it\" layer here with settings this configuration does not set, and creating the "+
-				"resource would replace the whole layer and drop them:\n\n  "+strings.Join(missing, "\n  ")+
-				"\n\nImport it first ("+importCommand+") so the plan shows every setting, or set each of them explicitly. "+
-				"The stored layer was not changed.")
-		return nil, false
-	}
-	return stored, true
+	return stored, autonomyLayerChanges(parts, stored), true
 }
 
-// autonomyLayerCreate adopts or writes the layer on create. Unset parts are
-// unknown in the plan.
-func autonomyLayerCreate(ctx context.Context, store autonomyLayerStore, parts autonomyLayerParts, importCommand string, private privateStateWriter,
-	diagnostics *diag.Diagnostics) bool {
-	stored, isAllowed := autonomyLayerReadForCreate(ctx, store, parts, importCommand, diagnostics)
-	if !isAllowed {
-		return false
-	}
+// autonomyLayerAdoptOrWrite writes the configured layer when nothing is
+// stored and adopts the stored one otherwise; a create calls it only once it
+// refused every change autonomyLayerReadStored found. The first result is
+// whether it wrote.
+func autonomyLayerAdoptOrWrite(ctx context.Context, store autonomyLayerStore, parts autonomyLayerParts, stored *client.AutonomyLayer,
+	private privateStateWriter, diagnostics *diag.Diagnostics) (bool, bool) {
 	isConfigured := !parts.Level.IsUnknown() || !parts.Areas.IsUnknown() || !parts.Limits.IsUnknown()
 	result := stored
-	if isConfigured {
+	isWritten := false
+	if autonomyLayerIsEmpty(stored) && isConfigured {
 		write := autonomyLayerWrite(ctx, parts, stored, diagnostics)
 		if diagnostics.HasError() {
-			return false
+			return false, false
 		}
 		written, writeError := store.write(ctx, write)
 		if writeError != nil {
 			diagnostics.AddError("Unable to set who runs it", writeError.Error())
-			return false
+			return false, false
 		}
 		result = written
+		isWritten = true
 	}
 	autonomyLayerApply(ctx, parts, result, diagnostics)
 	autonomyLayerRemember(ctx, private, result, diagnostics)
-	return !diagnostics.HasError()
+	return isWritten, !diagnostics.HasError()
 }
 
 // autonomyLayerUpdate replaces the layer when a part changed, expecting the
@@ -165,36 +162,37 @@ func autonomyLayerCreate(ctx context.Context, store autonomyLayerStore, parts au
 // again, and one that no longer matches the state the plan was made from is
 // refused: the plan never showed what the write would drop.
 func autonomyLayerUpdate(ctx context.Context, store autonomyLayerStore, plan, state autonomyLayerParts, seen privateStateReader,
-	private privateStateWriter, diagnostics *diag.Diagnostics) bool {
-	if plan.Level.Equal(*state.Level) && plan.Areas.Equal(*state.Areas) && plan.Limits.Equal(*state.Limits) {
-		return true
+	private privateStateWriter, diagnostics *diag.Diagnostics) (bool, bool) {
+	if !autonomyLayerChanged(plan, state) {
+		*plan.WidenedByAdmin = *state.WidenedByAdmin
+		return false, true
 	}
 	expected, isRemembered := autonomyLayerRemembered(ctx, seen)
 	if !isRemembered {
 		stored, readError := store.read(ctx)
 		if readError != nil {
 			diagnostics.AddError("Unable to read the stored autonomy layer", readError.Error())
-			return false
+			return false, false
 		}
 		if !autonomyLayerMatches(ctx, state, stored, diagnostics) {
 			diagnostics.AddError("The stored autonomy layer changed",
 				"The \"who runs it\" layer stored on the platform is not the one this plan was made from, so it was not changed. Run plan again to review it.")
-			return false
+			return false, false
 		}
 		expected = stored
 	}
 	write := autonomyLayerWrite(ctx, plan, expected, diagnostics)
 	if diagnostics.HasError() {
-		return false
+		return false, false
 	}
 	written, writeError := store.write(ctx, write)
 	if writeError != nil {
 		diagnostics.AddError("Unable to set who runs it", writeError.Error())
-		return false
+		return false, false
 	}
 	autonomyLayerApply(ctx, plan, written, diagnostics)
 	autonomyLayerRemember(ctx, private, written, diagnostics)
-	return !diagnostics.HasError()
+	return true, !diagnostics.HasError()
 }
 
 // autonomyLayerRefresh reads the stored layer into parts and remembers it.
@@ -209,50 +207,89 @@ func autonomyLayerRefresh(ctx context.Context, store autonomyLayerStore, parts a
 	return !diagnostics.HasError()
 }
 
-// autonomyLayerMissingSettings names, with its stored value, every stored
-// level, area and limit that parts does not set.
-func autonomyLayerMissingSettings(parts autonomyLayerParts, stored *client.AutonomyLayer) []string {
-	if stored == nil {
+// autonomyLayerIsEmpty reports whether a stored layer sets nothing of its own.
+func autonomyLayerIsEmpty(stored *client.AutonomyLayer) bool {
+	return stored == nil || (stored.Level == nil && len(stored.Areas) == 0 && stored.Limits == (client.AutonomyLayerLimits{}))
+}
+
+// autonomyLayerChanged reports whether the planned parts differ from state.
+func autonomyLayerChanged(plan, state autonomyLayerParts) bool {
+	return !plan.Level.Equal(*state.Level) || !plan.Areas.Equal(*state.Areas) || !plan.Limits.Equal(*state.Limits)
+}
+
+// autonomyLayerChanges compares a stored layer with the configured parts: a
+// level, area or limit that differs, that the configuration leaves out, or
+// that it adds to a layer already stored. A layer that stores nothing has
+// none, so the configured one is written.
+func autonomyLayerChanges(parts autonomyLayerParts, stored *client.AutonomyLayer) storedSettingChanges {
+	if autonomyLayerIsEmpty(stored) {
 		return nil
 	}
-	isSet := func(value attr.Value, isPresent bool) bool {
-		return isPresent && !value.IsNull() && !value.IsUnknown()
-	}
-	var missing []string
-	if stored.Level != nil && !isSet(*parts.Level, true) {
-		missing = append(missing, fmt.Sprintf("level = %q", *stored.Level))
-	}
-	configuredAreas := parts.Areas.Elements()
-	for _, area := range slices.Sorted(maps.Keys(stored.Areas)) {
-		value, isPresent := configuredAreas[area]
-		if !isSet(value, isPresent) {
-			missing = append(missing, fmt.Sprintf("areas.%s = %q", area, stored.Areas[area]))
+	var changes storedSettingChanges
+	changes.add("level", quotedSetting(stored.Level), knownStringSetting(*parts.Level))
+	configuredAreas := map[string]string{}
+	for area, element := range parts.Areas.Elements() {
+		if level, isString := element.(types.String); isString && !level.IsNull() && !level.IsUnknown() {
+			configuredAreas[area] = level.ValueString()
 		}
+	}
+	areaNames := map[string]bool{}
+	for area := range stored.Areas {
+		areaNames[area] = true
+	}
+	for area := range configuredAreas {
+		areaNames[area] = true
+	}
+	areaValue := func(areas map[string]string, area string) string {
+		if level, isSet := areas[area]; isSet {
+			return strconv.Quote(level)
+		}
+		return storedSettingNotSet
+	}
+	for _, area := range slices.Sorted(maps.Keys(areaNames)) {
+		changes.add("areas."+area, areaValue(stored.Areas, area), areaValue(configuredAreas, area))
 	}
 	configuredLimits := parts.Limits.Attributes()
-	reportLimit := func(name, storedValue string) {
-		value, isPresent := configuredLimits[name]
-		if !isSet(value, isPresent) {
-			missing = append(missing, "limits."+name+" = "+storedValue)
+	limitValue := func(name string) string {
+		switch value := configuredLimits[name].(type) {
+		case types.Int64:
+			if !value.IsNull() && !value.IsUnknown() {
+				return strconv.FormatInt(value.ValueInt64(), 10)
+			}
+		case types.Bool:
+			if !value.IsNull() && !value.IsUnknown() {
+				return strconv.FormatBool(value.ValueBool())
+			}
 		}
+		return storedSettingNotSet
 	}
-	storedNumbers := []struct {
-		name  string
-		value *int64
-	}{
-		{"monthly_cost_increase_cents", stored.Limits.MonthlyCostIncreaseCents},
-		{"production_downtime_seconds", stored.Limits.ProductionDowntimeSeconds},
-		{"non_production_downtime_seconds", stored.Limits.NonProductionDowntimeSeconds},
-	}
-	for _, limit := range storedNumbers {
-		if limit.value != nil {
-			reportLimit(limit.name, strconv.FormatInt(*limit.value, 10))
+	storedNumber := func(value *int64) string {
+		if value == nil {
+			return storedSettingNotSet
 		}
+		return strconv.FormatInt(*value, 10)
 	}
+	storedMayChangeData := storedSettingNotSet
 	if stored.Limits.MayChangeData != nil {
-		reportLimit("may_change_data", strconv.FormatBool(*stored.Limits.MayChangeData))
+		storedMayChangeData = strconv.FormatBool(*stored.Limits.MayChangeData)
 	}
-	return missing
+	changes.add("limits.may_change_data", storedMayChangeData, limitValue("may_change_data"))
+	changes.add("limits.monthly_cost_increase_cents", storedNumber(stored.Limits.MonthlyCostIncreaseCents), limitValue("monthly_cost_increase_cents"))
+	changes.add("limits.non_production_downtime_seconds", storedNumber(stored.Limits.NonProductionDowntimeSeconds), limitValue("non_production_downtime_seconds"))
+	changes.add("limits.production_downtime_seconds", storedNumber(stored.Limits.ProductionDowntimeSeconds), limitValue("production_downtime_seconds"))
+	return changes
+}
+
+// autonomyLayerWarnOnChange warns at plan time that a changed layer is
+// checked again against what the organisation allows.
+func autonomyLayerWarnOnChange(plan, state autonomyLayerParts, diagnostics *diag.Diagnostics) {
+	if !autonomyLayerChanged(plan, state) {
+		return
+	}
+	diagnostics.AddWarning("Who runs it is checked again on apply",
+		"The apply writes the whole \"who runs it\" layer, and the platform checks it again against what the organisation allows. "+
+			"A layer that asks for more than the organisation allows needs an organisation administrator, and once an administrator "+
+			"writes it, for this change or any other, the wider parts take effect (widened_by_admin).")
 }
 
 // autonomyLayerMatches reports whether stored is the layer parts holds.
@@ -260,7 +297,8 @@ func autonomyLayerMatches(ctx context.Context, parts autonomyLayerParts, stored 
 	var level types.String
 	var areas types.Map
 	var limits types.Object
-	autonomyLayerApply(ctx, autonomyLayerParts{Level: &level, Areas: &areas, Limits: &limits}, stored, diagnostics)
+	var widenedByAdmin types.Bool
+	autonomyLayerApply(ctx, autonomyLayerParts{Level: &level, Areas: &areas, Limits: &limits, WidenedByAdmin: &widenedByAdmin}, stored, diagnostics)
 	return level.Equal(*parts.Level) && areas.Equal(*parts.Areas) && limits.Equal(*parts.Limits)
 }
 
@@ -289,9 +327,11 @@ func autonomyLayerApply(ctx context.Context, parts autonomyLayerParts, stored *c
 	*parts.Level = types.StringNull()
 	*parts.Areas = types.MapNull(types.StringType)
 	*parts.Limits = types.ObjectNull(autonomyLimitsAttributeTypes)
+	*parts.WidenedByAdmin = types.BoolValue(false)
 	if stored == nil {
 		return
 	}
+	*parts.WidenedByAdmin = types.BoolValue(stored.WidenedByAdmin)
 	*parts.Level = types.StringPointerValue(stored.Level)
 	if len(stored.Areas) > 0 {
 		elements := make(map[string]attr.Value, len(stored.Areas))
@@ -350,6 +390,12 @@ func (autonomyAreasValidator) ValidateMap(_ context.Context, request validator.M
 	if request.ConfigValue.IsNull() || request.ConfigValue.IsUnknown() {
 		return
 	}
+	if len(request.ConfigValue.Elements()) == 0 {
+		response.Diagnostics.AddAttributeError(request.Path, "Empty areas",
+			"An empty areas map would remove every per-area level the layer stores. Leave areas out to keep the stored ones; "+
+				"removing them stays imperative (ankra application autonomy set).")
+		return
+	}
 	for key, element := range request.ConfigValue.Elements() {
 		if !slices.Contains(autonomyAreas, key) {
 			response.Diagnostics.AddAttributeError(request.Path, "Invalid area",
@@ -361,6 +407,32 @@ func (autonomyAreasValidator) ValidateMap(_ context.Context, request validator.M
 				fmt.Sprintf("%q is not a level: use one of %s.", level.ValueString(), strings.Join(autonomyLevels, ", ")))
 		}
 	}
+}
+
+// autonomyLimitsValidator refuses a limits block that sets no limit: it would
+// remove every limit the layer stores.
+type autonomyLimitsValidator struct{}
+
+func (autonomyLimitsValidator) Description(_ context.Context) string {
+	return "at least one limit must be set"
+}
+
+func (limitsValidator autonomyLimitsValidator) MarkdownDescription(ctx context.Context) string {
+	return limitsValidator.Description(ctx)
+}
+
+func (autonomyLimitsValidator) ValidateObject(_ context.Context, request validator.ObjectRequest, response *validator.ObjectResponse) {
+	if request.ConfigValue.IsNull() || request.ConfigValue.IsUnknown() {
+		return
+	}
+	for _, value := range request.ConfigValue.Attributes() {
+		if !value.IsNull() {
+			return
+		}
+	}
+	response.Diagnostics.AddAttributeError(request.Path, "Empty limits",
+		"A limits block that sets no limit would remove every limit the layer stores. Leave limits out to keep the stored ones; "+
+			"removing them stays imperative (ankra application autonomy set).")
 }
 
 // resolveProvisionedLane reads the cluster's kind, which names the API lane

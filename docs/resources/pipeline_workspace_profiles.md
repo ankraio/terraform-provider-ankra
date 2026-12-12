@@ -3,12 +3,12 @@
 page_title: "ankra_pipeline_workspace_profiles Resource - ankra"
 subcategory: ""
 description: |-
-  The workspace profiles of a pipeline repository (ankra pipeline workspace-profiles put): for each workspace kind, the image, size, setup steps, tools and service sidecars an AI workspace of that kind runs. The resource owns the repository's whole set and replaces it on every change; the platform validates each profile as a workspace would be rendered from it. A running workspace picks a change up at its next bring-up. Managing profiles needs workspaces.manage. Destroy clears the profiles, so workspaces take their image from the repository's pipeline again.
+  The workspace profiles of a pipeline repository (ankra pipeline workspace-profiles put): for each workspace kind, the image, size, setup steps, tools and service sidecars an AI workspace of that kind runs. The resource owns the repository's whole set and replaces it on every change; the platform validates each profile as a workspace would be rendered from it. A running workspace picks a change up at its next bring-up. Managing profiles needs workspaces.manage. Creating the resource over profiles already stored adopts them when they match and writes nothing, and is refused when they differ, without showing either: import it first. The plan warns when a change replaces them, because their values are not shown. Destroy clears the profiles, so workspaces take their image from the repository's pipeline again.
 ---
 
 # ankra_pipeline_workspace_profiles (Resource)
 
-The workspace profiles of a pipeline repository (`ankra pipeline workspace-profiles put`): for each workspace kind, the image, size, setup steps, tools and service sidecars an AI workspace of that kind runs. The resource owns the repository's whole set and replaces it on every change; the platform validates each profile as a workspace would be rendered from it. A running workspace picks a change up at its next bring-up. Managing profiles needs `workspaces.manage`. Destroy clears the profiles, so workspaces take their image from the repository's pipeline again.
+The workspace profiles of a pipeline repository (`ankra pipeline workspace-profiles put`): for each workspace kind, the image, size, setup steps, tools and service sidecars an AI workspace of that kind runs. The resource owns the repository's whole set and replaces it on every change; the platform validates each profile as a workspace would be rendered from it. A running workspace picks a change up at its next bring-up. Managing profiles needs `workspaces.manage`. Creating the resource over profiles already stored adopts them when they match and writes nothing, and is refused when they differ, without showing either: import it first. The plan warns when a change replaces them, because their values are not shown. Destroy clears the profiles, so workspaces take their image from the repository's pipeline again.
 
 ## Example Usage
 

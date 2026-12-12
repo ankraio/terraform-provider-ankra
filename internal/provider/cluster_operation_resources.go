@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -38,6 +39,7 @@ var (
 	_ resource.ResourceWithConfigure   = (*clusterDNSZoneResource)(nil)
 	_ resource.ResourceWithConfigure   = (*clusterGatewayAPIResource)(nil)
 	_ resource.ResourceWithConfigure   = (*clusterK3sDisabledComponentsResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*clusterEnvironmentResource)(nil)
 	_ resource.ResourceWithModifyPlan  = (*clusterStateSnapshotRetentionResource)(nil)
 )
 
@@ -77,7 +79,11 @@ func (environment *clusterEnvironmentResource) Schema(_ context.Context, _ resou
 			"and its criticality, which decides how loudly the cluster reports and how much Ankra's AI may do on it unasked. " +
 			"Both are written in one transaction. A person's own token records the label as that person's choice; a service " +
 			"account's token records it as automation. An ImportCluster file's `metadata.environment` applies only when the " +
-			"cluster is created, so this is how a cluster moves between environments afterwards. Destroy leaves both as they are.",
+			"cluster is created, so this is how a cluster moves between environments afterwards. Creating the resource over a " +
+			"cluster that already has a label adopts the label and the criticality when they match the configuration and writes " +
+			"nothing, and is refused when either differs, so import it first; a configured criticality is checked the same way on " +
+			"a cluster without a label. The plan warns when a change moves the cluster away from `production`. Destroy leaves " +
+			"both as they are.",
 		Attributes: map[string]schema.Attribute{
 			"id":         clusterSettingsIDAttribute("The cluster id."),
 			"cluster_id": clusterSettingsClusterIDAttribute(),
@@ -98,11 +104,71 @@ func (environment *clusterEnvironmentResource) Schema(_ context.Context, _ resou
 }
 
 func (environment *clusterEnvironmentResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := environment.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan clusterEnvironmentModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if environment.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, environment.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	clusterID := plan.ClusterID.ValueString()
+	cluster, clusterError := apiClient.GetClusterByID(ctx, clusterID)
+	if clusterError != nil {
+		response.Diagnostics.AddError("Unable to read cluster", clusterError.Error())
+		return
+	}
+	if cluster == nil {
+		response.Diagnostics.AddError("Cluster not found", fmt.Sprintf("No cluster %s is visible to this token.", clusterID))
+		return
+	}
+	criticality, readError := apiClient.GetClusterCriticality(ctx, clusterID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the cluster's criticality", clusterSettingsErrorText(readError, clusterID))
+		return
+	}
+	var changes storedSettingChanges
+	if cluster.Environment != nil {
+		changes.add("environment", quotedSetting(cluster.Environment), knownStringSetting(plan.Environment))
+	}
+	if !plan.Criticality.IsUnknown() {
+		changes.add("criticality", quotedSetting(&criticality), knownStringSetting(plan.Criticality))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "an environment for cluster "+clusterID, "terraform import <address> "+clusterID,
+		changes, false) {
+		return
+	}
+	if cluster.Environment != nil {
+		plan.ID = plan.ClusterID
+		plan.Criticality = types.StringValue(criticality)
+	} else if !environment.write(ctx, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
+}
+
+// ModifyPlan warns when a change moves the cluster away from production:
+// the label and criticality decide how much Ankra's AI may do unasked.
+func (environment *clusterEnvironmentResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state clusterEnvironmentModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	isLeaving := func(planned, stored types.String) bool {
+		return stored.ValueString() == "production" && !planned.IsUnknown() && planned.ValueString() != "production"
+	}
+	if isLeaving(plan.Environment, state.Environment) || isLeaving(plan.Criticality, state.Criticality) {
+		response.Diagnostics.AddWarning("The cluster leaves production",
+			fmt.Sprintf("Cluster %s moves from environment %s, criticality %s to environment %s, criticality %s. Outside production, Ankra's AI "+
+				"may do more on the cluster unasked.", state.ClusterID.ValueString(), knownStringSetting(state.Environment),
+				knownStringSetting(state.Criticality), knownStringSetting(plan.Environment), knownStringSetting(plan.Criticality)))
 	}
 }
 
@@ -216,6 +282,8 @@ func (retention *clusterStateSnapshotRetentionResource) Schema(_ context.Context
 			"retention`). Ankra backs up the etcd state every six hours to the organisation's backup vault and keeps the newest " +
 			"backups plus the newest one of each UTC day within the window. A shorter window deletes the daily backups that fall " +
 			"outside it, and a longer one cannot bring back backups already deleted, so the plan warns when the window shrinks. " +
+			"Creating the resource adopts the stored window when it matches and writes nothing; it may lengthen the platform " +
+			"default, and any other difference, a shorter window above all, is refused: import it first. " +
 			"Every change is audited. Destroy leaves the window as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":         clusterSettingsIDAttribute("The cluster id."),
@@ -257,12 +325,40 @@ func (retention *clusterStateSnapshotRetentionResource) ModifyPlan(ctx context.C
 }
 
 func (retention *clusterStateSnapshotRetentionResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := retention.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan clusterStateSnapshotRetentionModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if retention.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, retention.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
 	}
+	clusterID := plan.ClusterID.ValueString()
+	stored, readError := apiClient.GetStateSnapshotRetention(ctx, clusterID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the state snapshot retention", clusterSettingsErrorText(readError, clusterID))
+		return
+	}
+	configured := plan.RetentionDays.ValueInt64()
+	isLengtheningDefault := stored.IsDefault && configured > stored.RetentionDays
+	var changes storedSettingChanges
+	if !isLengtheningDefault {
+		changes.add("retention_days", strconv.FormatInt(stored.RetentionDays, 10), strconv.FormatInt(configured, 10))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a state snapshot retention window for cluster "+clusterID,
+		"terraform import <address> "+clusterID, changes, false) {
+		return
+	}
+	if isLengtheningDefault {
+		if !retention.write(ctx, &plan, &response.Diagnostics) {
+			return
+		}
+	} else {
+		clusterStateSnapshotRetentionApply(&plan, stored)
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (retention *clusterStateSnapshotRetentionResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
@@ -617,7 +713,9 @@ func (components *clusterK3sDisabledComponentsResource) Schema(_ context.Context
 		MarkdownDescription: "The k3s packaged components the platform keeps disabled on a running k3s cluster Ankra provisions " +
 			"(`ankra cluster k3s-disabled-components set`), on top of the provider shape's own defaults, for example `traefik` on a " +
 			"cluster that brings its own ingress. A change is reconciled within minutes by restarting k3s on one control plane at a " +
-			"time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Destroy " +
+			"time; control planes already carrying every entry are not touched. kubeadm and Scaleway clusters are refused. Creating " +
+			"the resource adopts the stored list when it matches and writes nothing, and is refused when another list is stored: " +
+			"import it first. Destroy " +
 			"leaves the list as it is, so a component kept off stays off.",
 		Attributes: map[string]schema.Attribute{
 			"id":           clusterSettingsIDAttribute("The cluster id."),
@@ -648,10 +746,32 @@ func (components *clusterK3sDisabledComponentsResource) Create(ctx context.Conte
 		return
 	}
 	plan.ClusterKind = types.StringValue(lane)
-	if components.write(ctx, apiClient, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
+	clusterID := plan.ClusterID.ValueString()
+	stored, readError := apiClient.GetK3sDisabledComponents(ctx, lane, clusterID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the disabled k3s components", clusterSettingsErrorText(readError, clusterID))
+		return
 	}
+	configured := organisationNonNilStrings(organisationStringsFromSet(ctx, plan.Components, &response.Diagnostics))
+	if response.Diagnostics.HasError() {
+		return
+	}
+	var changes storedSettingChanges
+	if len(stored) > 0 {
+		changes.add("components", listSetting(stored), listSetting(configured))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "disabled k3s components for cluster "+clusterID, "terraform import <address> "+clusterID,
+		changes, false) {
+		return
+	}
+	if len(stored) > 0 {
+		plan.ID = plan.ClusterID
+		plan.Components = organisationSetFromStrings(organisationNonNilStrings(stored))
+	} else if !components.write(ctx, apiClient, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (components *clusterK3sDisabledComponentsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {

@@ -72,8 +72,9 @@ func (settings *upcloudClusterSettingsResource) Schema(_ context.Context, _ reso
 			"`gateway_plan` is sent: that interrupts the cluster's outbound internet access for several minutes while UpCloud " +
 			"rebuilds the gateway. The platform cannot read the gateway plan or the zone pool back, so both keep the configured " +
 			"value, and the first apply after an import records them without sending them. Zones can only be added (the cluster " +
-			"must run the `wireguard_mesh` network mode and keep at least 3 zones), so removing one fails the plan. Destroy " +
-			"leaves every setting as it is.",
+			"must run the `wireguard_mesh` network mode and keep at least 3 zones), so removing one fails the plan. Creating the " +
+			"resource adopts a stored load balancer plan that matches and is refused over a different one: import it first. " +
+			"Destroy leaves every setting as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":         clusterSettingsIDAttribute("The cluster id."),
 			"cluster_id": clusterSettingsClusterIDAttribute(),
@@ -174,6 +175,24 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 	if state == nil {
 		if _, ok := resolveProvisionedLane(ctx, apiClient, clusterID, []string{client.LaneUpCloud}, "This setting", diagnostics); !ok {
 			return false
+		}
+		if !plan.LoadBalancerPlan.IsNull() {
+			storedPlan, readError := apiClient.GetUpcloudLoadBalancerPlan(ctx, clusterID)
+			if readError != nil {
+				diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(readError, clusterID))
+				return false
+			}
+			var changes storedSettingChanges
+			if storedPlan != nil {
+				changes.add("load_balancer_plan", quotedSetting(storedPlan), knownStringSetting(plan.LoadBalancerPlan))
+			}
+			if refuseCreateOverStoredSettings(diagnostics, "a load balancer plan for cluster "+clusterID, "terraform import <address> "+clusterID,
+				changes, false) {
+				return false
+			}
+			if storedPlan != nil {
+				state = &upcloudClusterSettingsModel{LoadBalancerPlan: plan.LoadBalancerPlan, GatewayPlan: types.StringNull(), Zones: types.SetNull(types.StringType)}
+			}
 		}
 	}
 	isChanged := func(planned, stored types.String) bool {
