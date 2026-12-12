@@ -131,7 +131,8 @@ func (environment *applicationEnvironmentResource) Schema(_ context.Context, _ r
 			"where the application is deployed, so this resource adopts an existing one and never creates or deletes it. `level`, " +
 			"`areas` and `limits` always report the stored layer; a change replaces it as a whole and sends the layer the last " +
 			"refresh saw as the expected one, so a layer changed between plan and apply is refused. Creating the resource over a " +
-			"stored layer with parts the configuration does not set is refused: import it first. Operating expectations are " +
+			"stored layer with a level, area or limit the configuration does not set is refused, and the error names each one " +
+			"with its stored value: import it first. Operating expectations are " +
 			"adopted as a new revision over the current one. " +
 			"Each part is written only when it changes. A caller confined to a project manages only environments placed in it. " +
 			"Cloning an environment onto another cluster stays imperative. Destroy leaves the environment's settings as they are.",
@@ -174,6 +175,13 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 			fmt.Sprintf("Application %s has no environment %s visible to this token.", applicationID, environmentID))
 		return false
 	}
+	store := applicationEnvironmentStore(apiClient, applicationID, environmentID)
+	importCommand := "terraform import <address> " + applicationID + "/" + environmentID
+	if state == nil {
+		if _, isAllowed := autonomyLayerReadForCreate(ctx, store, applicationEnvironmentParts(plan), importCommand, diagnostics); !isAllowed {
+			return false
+		}
+	}
 	if !plan.Name.IsUnknown() && plan.Name.ValueString() != current.Name {
 		if renameError := apiClient.RenameApplicationEnvironment(ctx, applicationID, environmentID, plan.Name.ValueString()); renameError != nil {
 			diagnostics.AddError("Unable to rename the environment", renameError.Error())
@@ -183,9 +191,7 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 		plan.Name = types.StringValue(current.Name)
 	}
 	plan.Role = types.StringValue(current.Role)
-	store := applicationEnvironmentStore(apiClient, applicationID, environmentID)
 	if state == nil {
-		importCommand := "terraform import <address> " + applicationID + "/" + environmentID
 		if !autonomyLayerCreate(ctx, store, applicationEnvironmentParts(plan), importCommand, private, diagnostics) {
 			return false
 		}

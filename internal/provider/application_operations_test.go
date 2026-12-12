@@ -30,6 +30,7 @@ type applicationOperationsFake struct {
 	applicationLayer   map[string]any
 	environmentLayers  map[string]any
 	layerWrites        []map[string]any
+	beforeLayerWrite   func()
 	autoFixBuilds      bool
 	setupAutoMerge     any
 	setupWrites        int
@@ -75,7 +76,14 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 				"layers": map[string]any{"application": fake.applicationLayer, "environments": fake.environmentLayers}})
 		}
 	})
+	changeBeforeWrite := func() {
+		if change := fake.beforeLayerWrite; change != nil {
+			fake.beforeLayerWrite = nil
+			change()
+		}
+	}
 	fake.handle("PUT "+base+"/autonomy", func(writer http.ResponseWriter, request *http.Request) {
+		changeBeforeWrite()
 		var stored any
 		if fake.applicationLayer != nil {
 			stored = fake.applicationLayer
@@ -83,6 +91,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 		storeLayer(writer, request, stored, func(layer map[string]any) { fake.applicationLayer = layer })
 	})
 	fake.handle("PUT "+base+"/environments/{environment_id}/autonomy", func(writer http.ResponseWriter, request *http.Request) {
+		changeBeforeWrite()
 		environmentID := request.PathValue("environment_id")
 		storeLayer(writer, request, fake.environmentLayers[environmentID], func(layer map[string]any) { fake.environmentLayers[environmentID] = layer })
 	})
@@ -433,6 +442,144 @@ resource "ankra_application_autonomy" "web" {
 						return nil
 					},
 				),
+			},
+		},
+	})
+}
+
+func autonomyStoredLayer(areas, limits map[string]any) map[string]any {
+	return map[string]any{"level": "together", "areas": areas, "limits": limits, "widened_by_admin": false}
+}
+
+func TestAccApplicationAutonomyRefusesToDropAStoredAreaOrLimit(t *testing.T) {
+	fake := newApplicationOperationsFake(t)
+	fake.applicationLayer = autonomyStoredLayer(map[string]any{"keep_it_safe": "you_run_it", "ship_changes": "ankra_runs_it"},
+		map[string]any{"production_downtime_seconds": 0, "may_change_data": false})
+	config := func(areas, limits string) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_application_autonomy" "web" {
+  application_id  = %q
+  level           = "together"
+  areas           = %s
+  limits          = %s
+  auto_fix_builds = false
+}
+`, operationsFakeApplicationID, areas, limits)
+	}
+	nothingWritten := func() {
+		if len(fake.layerWrites) != 0 || !fake.autoFixBuilds {
+			t.Errorf("a refused create must write nothing: %v, automatic build fixing %v", fake.layerWrites, fake.autoFixBuilds)
+		}
+	}
+	everyArea := `{ ship_changes = "ankra_runs_it", keep_it_safe = "you_run_it" }`
+	everyLimit := `{ production_downtime_seconds = 0, may_change_data = false }`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config(`{ ship_changes = "ankra_runs_it" }`, everyLimit),
+				ExpectError: regexp.MustCompile(
+					`(?s)A stored autonomy layer already exists.*areas\.keep_it_safe = "you_run_it".*terraform\s+import`),
+			},
+			{
+				PreConfig: nothingWritten,
+				Config:    config(everyArea, `{ may_change_data = false }`),
+				ExpectError: regexp.MustCompile(
+					`(?s)A stored autonomy layer already exists.*limits\.production_downtime_seconds = 0.*terraform\s+import`),
+			},
+			{
+				PreConfig: nothingWritten,
+				Config:    config(everyArea, everyLimit),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "areas.keep_it_safe", "you_run_it"),
+					resource.TestCheckResourceAttr("ankra_application_autonomy.web", "limits.production_downtime_seconds", "0"),
+					func(_ *terraform.State) error {
+						if len(fake.layerWrites) != 1 || fake.layerWrites[0]["expected"] == nil {
+							return fmt.Errorf("the create must start from the stored layer, wrote %v", fake.layerWrites)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationAutonomyUpdateRefusesAnAreaStoredAfterTheLastRead(t *testing.T) {
+	fake := newApplicationOperationsFake(t)
+	config := func(areas string) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_application_autonomy" "web" {
+  application_id = %q
+  level          = "together"
+  areas          = %s
+  limits         = { may_change_data = false }
+}
+`, operationsFakeApplicationID, areas)
+	}
+	changedElsewhere := autonomyStoredLayer(map[string]any{"ship_changes": "together", "keep_it_safe": "you_run_it"},
+		map[string]any{"may_change_data": false, "production_downtime_seconds": 0})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(`{ ship_changes = "together" }`)},
+			{
+				PreConfig:   func() { fake.beforeLayerWrite = func() { fake.applicationLayer = changedElsewhere } },
+				Config:      config(`{ ship_changes = "ankra_runs_it" }`),
+				ExpectError: regexp.MustCompile(`(?s)Unable to set who runs it.*stored\s+layer\s+changed`),
+			},
+			{
+				PreConfig: func() {
+					areas, _ := fake.applicationLayer["areas"].(map[string]any)
+					if len(fake.layerWrites) != 1 || areas["keep_it_safe"] != "you_run_it" {
+						t.Errorf("an area stored after the last read must survive, stored %v", fake.applicationLayer)
+					}
+				},
+				Config: config(`{ ship_changes = "ankra_runs_it" }`),
+			},
+		},
+	})
+}
+
+func TestAccApplicationEnvironmentRefusesToDropAStoredAreaOrLimit(t *testing.T) {
+	fake := newApplicationOperationsFake(t)
+	fake.environmentLayers[operationsFakeEnvironmentID] = autonomyStoredLayer(
+		map[string]any{"keep_it_safe": "you_run_it", "ship_changes": "ankra_runs_it"},
+		map[string]any{"monthly_cost_increase_cents": 5000, "may_change_data": false})
+	config := func(areas, limits string) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_application_environment" "production" {
+  application_id = %q
+  environment_id = %q
+  name           = "production"
+  level          = "together"
+  areas          = %s
+  limits         = %s
+}
+`, operationsFakeApplicationID, operationsFakeEnvironmentID, areas, limits)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config(`{ ship_changes = "ankra_runs_it" }`, `{ may_change_data = false }`),
+				ExpectError: regexp.MustCompile(
+					`(?s)A stored autonomy layer already exists.*areas\.keep_it_safe = "you_run_it".*limits\.monthly_cost_increase_cents = 5000.*terraform\s+import`),
+			},
+			{
+				PreConfig: func() {
+					if len(fake.layerWrites) != 0 || fake.renames != 0 {
+						t.Errorf("a refused create must write nothing: %v, %d renames", fake.layerWrites, fake.renames)
+					}
+				},
+				Config: config(`{ ship_changes = "ankra_runs_it", keep_it_safe = "you_run_it" }`,
+					`{ may_change_data = false, monthly_cost_increase_cents = 5000 }`),
+				Check: func(_ *terraform.State) error {
+					if len(fake.layerWrites) != 1 || fake.renames != 1 {
+						return fmt.Errorf("the create must write the layer and the name once: %v, %d renames", fake.layerWrites, fake.renames)
+					}
+					return nil
+				},
 			},
 		},
 	})

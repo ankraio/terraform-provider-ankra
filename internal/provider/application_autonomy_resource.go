@@ -89,8 +89,9 @@ func (autonomy *applicationAutonomyResource) Schema(_ context.Context, _ resourc
 			"level for every area, per-area levels and limits on what Ankra may do unasked, plus automatic build fixing and setup " +
 			"pull request auto-merge. `level`, `areas` and `limits` always report the stored layer. A change replaces the layer as " +
 			"a whole and sends the layer the last refresh saw as the expected one, so a layer changed between plan and apply is " +
-			"refused rather than overwritten. Creating the resource over a stored layer that holds parts the configuration does " +
-			"not set is refused: import it first, so the plan shows what would change. Asking for more than the organisation " +
+			"refused rather than overwritten. Creating the resource over a stored layer that holds a level, area or limit the " +
+			"configuration does not set is refused, and the error names each one with its stored value: import it first, so the " +
+			"plan shows what would change. Asking for more than the organisation " +
 			"allows needs an organisation admin. Each setting is written only when it changes. Pausing Ankra for an application " +
 			"stays imperative (`ankra application autonomy pause`). Destroy leaves every setting as it is.",
 		Attributes: attributes,
