@@ -8,14 +8,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
 
-// alertAndDNSResources are alert definitions, destinations and routes,
-// organisation DNS, the access gateway policies of Ankra Cloud DNS zones, and
-// the edge WAF of hosted zones.
+// alertAndDNSResources are alert definitions, destinations, routes and ingest
+// credentials, organisation DNS, the access gateway policies of Ankra Cloud DNS
+// zones, and the edge WAF of hosted zones.
 func alertAndDNSResources() []func() resource.Resource {
 	return []func() resource.Resource{
 		NewAlertDestinationResource,
 		NewAlertRouteResource,
 		NewAlertRuleResource,
+		NewAlertIngestCredentialResource,
 		NewOrganisationDNSRecordResource,
 		NewOrganisationCustomDNSZoneResource,
 		NewOrganisationDomainResource,
