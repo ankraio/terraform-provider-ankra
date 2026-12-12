@@ -72,6 +72,11 @@ func newOrganisationPolicyFake(t *testing.T) *organisationPolicyFake {
 
 func TestAccPipelinePolicyLifecycle(t *testing.T) {
 	fake := newOrganisationPolicyFake(t)
+	fake.pipelinePolicy["allowed_network_tiers"] = []string{"egress-https", "egress-all"}
+	fake.pipelinePolicy["allowed_node_selectors"] = map[string]any{"pool": []string{"ci", "gpu"}}
+	fake.pipelinePolicy["allowed_tolerations"] = []any{map[string]any{"key": "gpu", "operator": "Exists", "value": "", "effect": "NoSchedule"}}
+	fake.pipelinePolicy["max_cpu"] = "6"
+	fake.pipelinePolicy["updated_by"] = "terraform"
 	config := func(maxCPU string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_pipeline_policy" "ceiling" {
@@ -99,11 +104,8 @@ resource "ankra_pipeline_policy" "ceiling" {
 					resource.TestCheckResourceAttr("ankra_pipeline_policy.ceiling", "allowed_node_selectors.pool.#", "2"),
 					resource.TestCheckResourceAttr("ankra_pipeline_policy.ceiling", "updated_by", "terraform"),
 					func(_ *terraform.State) error {
-						if _, sent := fake.pipelinePuts[0]["max_memory"]; sent {
-							return fmt.Errorf("the create must write only the configured settings, wrote %v", fake.pipelinePuts[0])
-						}
-						if _, sent := fake.pipelinePuts[0]["allowed_image_prefixes"]; sent {
-							return fmt.Errorf("allowed_image_prefixes belongs to the CI settings and must never be written")
+						if len(fake.pipelinePuts) != 0 {
+							return fmt.Errorf("a create that matches the stored policy must adopt it without writing, wrote %v", fake.pipelinePuts)
 						}
 						return nil
 					},
@@ -111,7 +113,18 @@ resource "ankra_pipeline_policy" "ceiling" {
 			},
 			{
 				Config: config("8"),
-				Check:  resource.TestCheckResourceAttr("ankra_pipeline_policy.ceiling", "max_cpu", "8"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ankra_pipeline_policy.ceiling", "max_cpu", "8"),
+					func(_ *terraform.State) error {
+						if _, sent := fake.pipelinePuts[0]["max_memory"]; sent {
+							return fmt.Errorf("an update must write only the configured settings, wrote %v", fake.pipelinePuts[0])
+						}
+						if _, sent := fake.pipelinePuts[0]["allowed_image_prefixes"]; sent {
+							return fmt.Errorf("allowed_image_prefixes belongs to the CI settings and must never be written")
+						}
+						return nil
+					},
+				),
 			},
 			{
 				ResourceName:      "ankra_pipeline_policy.ceiling",
@@ -125,16 +138,20 @@ resource "ankra_pipeline_policy" "ceiling" {
 
 func TestAccPipelinePolicyRefused(t *testing.T) {
 	fake := newOrganisationPolicyFake(t)
-	fake.denied = true
+	config := func(maxGPU int) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_pipeline_policy" "ceiling" {
+  max_gpu = %d
+}
+`, maxGPU)
+	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
+			{Config: config(0)},
 			{
-				Config: fake.providerBlock() + `
-resource "ankra_pipeline_policy" "ceiling" {
-  max_gpu = 1
-}
-`,
+				PreConfig:   func() { fake.denied = true },
+				Config:      config(1),
 				ExpectError: regexp.MustCompile(`(?s)Unable to set the pipeline policy.*pipelines.manage is required`),
 			},
 		},

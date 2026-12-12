@@ -51,7 +51,8 @@ func (channels *aiTicketProjectChannelsResource) Schema(_ context.Context, _ res
 	response.Schema = schema.Schema{
 		MarkdownDescription: "The Slack channel and Microsoft Teams conversation one project's AI board threads go to instead of the " +
 			"organisation's (`ankra tickets settings projects set`). Set at least one. Destroy sends the project's threads back to " +
-			"the organisation's channels. Needs an organisation admin.",
+			"the organisation's channels. Needs an organisation admin. " +
+			"Creating the resource over a project that already has its own channels adopts them when they match and writes nothing, and is refused when they differ: import it first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "The project id.",
@@ -80,12 +81,42 @@ func (channels *aiTicketProjectChannelsResource) ConfigValidators(_ context.Cont
 }
 
 func (channels *aiTicketProjectChannelsResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
+	apiClient := channels.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
 	var plan aiTicketProjectChannelsModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if channels.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, channels.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
 	}
+	projectID := plan.ProjectID.ValueString()
+	projects, listError := apiClient.ListAITicketProjectChannels(ctx)
+	if listError != nil {
+		response.Diagnostics.AddError("Unable to read the project ticket channels", listError.Error())
+		return
+	}
+	var changes storedSettingChanges
+	isStored := false
+	for _, project := range projects {
+		if project.ProjectID != projectID || (project.SlackChannelID == nil && project.TeamsConversationID == nil) {
+			continue
+		}
+		isStored = true
+		changes.add("slack_channel_id", quotedSetting(project.SlackChannelID), knownStringSetting(plan.SlackChannelID))
+		changes.add("teams_conversation_id", quotedSetting(project.TeamsConversationID), knownStringSetting(plan.TeamsConversationID))
+	}
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "ticket channels for project "+projectID, "terraform import <address> "+projectID,
+		changes, false) {
+		return
+	}
+	if isStored {
+		plan.ID = plan.ProjectID
+	} else if !channels.write(ctx, &plan, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (channels *aiTicketProjectChannelsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {

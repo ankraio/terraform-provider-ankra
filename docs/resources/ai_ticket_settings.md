@@ -3,12 +3,12 @@
 page_title: "ankra_ai_ticket_settings Resource - ankra"
 subcategory: ""
 description: |-
-  The organisation's AI ticket desk settings (ankra tickets settings): the Slack channel and Microsoft Teams conversation tickets are announced in, the reviewing agent, which insight severities are filed automatically, and the channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation admin. Destroy leaves the settings as they are.
+  The organisation's AI ticket desk settings (ankra tickets settings): the Slack channel and Microsoft Teams conversation tickets are announced in, the reviewing agent, which insight severities are filed automatically, and the channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation admin. Destroy leaves the settings as they are. Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as stored -> configured: import it first.
 ---
 
 # ankra_ai_ticket_settings (Resource)
 
-The organisation's AI ticket desk settings (`ankra tickets settings`): the Slack channel and Microsoft Teams conversation tickets are announced in, the reviewing agent, which insight severities are filed automatically, and the channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation admin. Destroy leaves the settings as they are.
+The organisation's AI ticket desk settings (`ankra tickets settings`): the Slack channel and Microsoft Teams conversation tickets are announced in, the reviewing agent, which insight severities are filed automatically, and the channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation admin. Destroy leaves the settings as they are. Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as `stored -> configured`: import it first.
 
 ## Example Usage
 

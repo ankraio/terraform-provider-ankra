@@ -132,6 +132,7 @@ func (fake *aiTicketFake) recordCredential(body map[string]any) {
 
 func TestAccAITicketSettingsWritesOnlyConfiguredKeys(t *testing.T) {
 	fake := newAITicketFake(t)
+	fake.settings["notify_source_kinds"] = []string{"alert", "insight"}
 	config := func(channel string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_ai_ticket_settings" "desk" {

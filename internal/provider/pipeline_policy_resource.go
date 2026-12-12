@@ -90,7 +90,8 @@ func (policy *pipelinePolicyResource) Schema(_ context.Context, _ resource.Schem
 			"per organisation. Only the attributes set in configuration are written; an unset attribute keeps the stored value and " +
 			"reports it. A value the platform refuses is reported against the setting that produced it. The authority request inbox " +
 			"stays a human decision and is not managed here. Managing the policy needs `pipelines.manage`, the read included. " +
-			"Destroy leaves the policy as it is.",
+			"Destroy leaves the policy as it is. " +
+			"Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as `stored -> configured`: import it first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Always `pipeline_policy`.",
@@ -140,12 +141,35 @@ func (policy *pipelinePolicyResource) Schema(_ context.Context, _ resource.Schem
 }
 
 func (policy *pipelinePolicyResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
-	var plan pipelinePolicyModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if policy.write(ctx, &plan, request.Config, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, policy.client, response.Private)...)
+	apiClient := policy.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, configured pipelinePolicyModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.Config.Get(ctx, &configured)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	stored, readError := apiClient.GetPipelinePolicy(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the pipeline policy", readError.Error())
+		return
+	}
+	var storedModel pipelinePolicyModel
+	pipelinePolicyApply(&storedModel, stored)
+	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "a pipeline policy for this organisation", "terraform import <address> "+pipelinePolicyID,
+		changes, false) {
+		return
+	}
+	if !isWriteNeeded {
+		plan = storedModel
+	} else if !policy.write(ctx, &plan, request.Config, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (policy *pipelinePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {

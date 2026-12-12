@@ -92,7 +92,8 @@ func (settings *aiTicketSettingsResource) Schema(_ context.Context, _ resource.S
 			"conversation tickets are announced in, the reviewing agent, which insight severities are filed automatically, and the " +
 			"channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an " +
 			"unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation " +
-			"admin. Destroy leaves the settings as they are.",
+			"admin. Destroy leaves the settings as they are. " +
+			"Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as `stored -> configured`: import it first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Always `ai_ticket_settings`.",
@@ -118,12 +119,35 @@ func (settings *aiTicketSettingsResource) Schema(_ context.Context, _ resource.S
 }
 
 func (settings *aiTicketSettingsResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
-	var plan aiTicketSettingsModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if settings.write(ctx, &plan, request.Config, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, settings.client, response.Private)...)
+	apiClient := settings.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, configured aiTicketSettingsModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.Config.Get(ctx, &configured)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	stored, readError := apiClient.GetAITicketDeskSettings(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the AI ticket settings", readError.Error())
+		return
+	}
+	var storedModel aiTicketSettingsModel
+	aiTicketSettingsApply(&storedModel, stored)
+	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
+	if refuseCreateOverStoredSettings(&response.Diagnostics, "AI ticket desk settings for this organisation", "terraform import <address> "+aiTicketSettingsID,
+		changes, false) {
+		return
+	}
+	if !isWriteNeeded {
+		plan = storedModel
+	} else if !settings.write(ctx, &plan, request.Config, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 func (settings *aiTicketSettingsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {

@@ -3,12 +3,12 @@
 page_title: "ankra_provenance_policy Resource - ankra"
 subcategory: ""
 description: |-
-  The organisation's default deploy provenance mode (ankra org provenance set), which applications follow when they choose none: off, warn (deploy and file a finding for an image without verified provenance) or enforce (refuse such a deploy). There is one per organisation; an application's own mode (ankra application provenance set) overrides it. Signing key rotation and revocation stay imperative (ankra org provenance rotate, revoke). Setting the mode needs security.manage. Destroy leaves the mode as it is.
+  The organisation's default deploy provenance mode (ankra org provenance set), which applications follow when they choose none: off, warn (deploy and file a finding for an image without verified provenance) or enforce (refuse such a deploy). There is one per organisation; an application's own mode (ankra application provenance set) overrides it. Signing key rotation and revocation stay imperative (ankra org provenance rotate, revoke). Setting the mode needs security.manage. Destroy leaves the mode as it is. Creating the resource over a mode already set adopts it when it matches and writes nothing, and is refused when it differs: import it first.
 ---
 
 # ankra_provenance_policy (Resource)
 
-The organisation's default deploy provenance mode (`ankra org provenance set`), which applications follow when they choose none: `off`, `warn` (deploy and file a finding for an image without verified provenance) or `enforce` (refuse such a deploy). There is one per organisation; an application's own mode (`ankra application provenance set`) overrides it. Signing key rotation and revocation stay imperative (`ankra org provenance rotate`, `revoke`). Setting the mode needs `security.manage`. Destroy leaves the mode as it is.
+The organisation's default deploy provenance mode (`ankra org provenance set`), which applications follow when they choose none: `off`, `warn` (deploy and file a finding for an image without verified provenance) or `enforce` (refuse such a deploy). There is one per organisation; an application's own mode (`ankra application provenance set`) overrides it. Signing key rotation and revocation stay imperative (`ankra org provenance rotate`, `revoke`). Setting the mode needs `security.manage`. Destroy leaves the mode as it is. Creating the resource over a mode already set adopts it when it matches and writes nothing, and is refused when it differs: import it first.
 
 ## Example Usage
 
