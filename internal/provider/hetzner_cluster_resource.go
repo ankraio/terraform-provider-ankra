@@ -59,6 +59,7 @@ type hetznerClusterResourceModel struct {
 	ForceDestroy           types.Bool     `tfsdk:"force_destroy"`
 	WaitForReady           types.Bool     `tfsdk:"wait_for_ready"`
 	Timeouts               timeouts.Value `tfsdk:"timeouts"`
+	clusterUpdateChannelModel
 }
 
 // NewHetznerClusterResource returns a new ankra_hetzner_cluster resource.
@@ -136,11 +137,19 @@ func (hetznerResource *hetznerClusterResource) Create(ctx context.Context, reque
 	plan.State = types.StringUnknown()
 	plan.Kind = types.StringUnknown()
 	plan.ProjectID = optionalString(hetznerResource.client.ScopeProjectID())
+	plan.KubernetesRecommendedVersion = types.StringNull()
 
 	// Persist the id before waiting. A wait that times out must not lose the
 	// cluster the platform already started building.
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(trackScope(ctx, hetznerResource.client, response.Private)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	plan.applyAfterCreate(ctx, updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner,
+		clusterID: plan.ClusterID.ValueString()}, response.Private, &response.Diagnostics)
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -186,17 +195,28 @@ func (hetznerResource *hetznerClusterResource) Read(ctx context.Context, request
 		state.Name = types.StringValue(cluster.Name)
 	}
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, hetznerResource.client, cluster)
+	state.refresh(ctx, updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner, clusterID: cluster.ID},
+		request.Private, response.Private, &response.Diagnostics)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, hetznerResource.client, response.Private)...)
 }
 
 // Update carries through the arguments that can change in place: force_destroy
-// and wait_for_ready affect future operations rather than the running cluster.
-// Every provisioning argument carries RequiresReplace, so it forces a replace.
+// and wait_for_ready affect future operations rather than the running cluster,
+// and a changed kubernetes_update_channel is stored on the platform. Every
+// provisioning argument carries RequiresReplace, so it forces a replace.
 func (hetznerResource *hetznerClusterResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	var plan hetznerClusterResourceModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
+		return
+	}
+	target := updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner,
+		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)

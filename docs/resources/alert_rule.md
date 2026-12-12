@@ -13,20 +13,22 @@ An alert definition (`ankra alerts rules`): the rules Ankra evaluates against th
 ## Example Usage
 
 ```terraform
-resource "ankra_alert_rule" "disk_pressure" {
-  name              = "node-disk-pressure"
-  description       = "Nodes running out of disk"
+resource "ankra_alert_rule" "node_not_ready" {
+  name              = "node-not-ready"
+  description       = "A node in any cluster stops being ready"
   destination_names = [ankra_alert_destination.ops.name]
 
   rules = [{
-    name          = "disk pressure"
-    resource_type = "node"
-    all_clusters  = true
-    severity      = "critical"
+    name                         = "a node is not ready"
+    resource_type                = "cluster"
+    all_clusters                 = true
+    severity                     = "critical"
+    min_failure_duration_minutes = 5
     conditions = [{
-      condition_type     = "status"
-      condition_operator = "equals"
-      condition_value    = "DiskPressure"
+      condition_type     = "metric_threshold"
+      condition_operator = "gt"
+      condition_value    = "nodes_not_ready"
+      threshold_value    = 0
     }]
   }]
 }
@@ -60,13 +62,13 @@ Required:
 
 - `conditions` (Attributes List) Conditions of the rule, joined by each condition's `logical_operator`. (see [below for nested schema](#nestedatt--rules--conditions))
 - `name` (String) Rule name.
-- `resource_type` (String) Kind of resource the rule evaluates, such as `cluster`, `node`, `pod` or `addon`.
+- `resource_type` (String) What the rule watches: `cluster` (a cluster's connection, GitOps sync, metrics and CVEs) or `cluster_resource` (the add-ons, manifests, Stacks and GitOps repositories on its clusters, named in `cluster_resource_types`).
 
 Optional:
 
 - `all_clusters` (Boolean) Whether the rule applies to every cluster of the organisation, including clusters added later.
 - `cluster_ids` (Set of String) Clusters the rule applies to.
-- `cluster_resource_types` (Set of String) Kubernetes resource kinds a cluster-wide rule evaluates.
+- `cluster_resource_types` (Set of String) The resource kinds a `cluster_resource` rule watches: `addon`, `manifest`, `stack`, `github_repository`, `bitbucket_cloud_repository` or `bitbucket_dc_repository`.
 - `cooldown_minutes` (Number) Minutes after a firing before the rule may fire again. The platform default is 5.
 - `description` (String) Free-text description of the rule.
 - `enabled` (Boolean) Whether the rule is evaluated. The platform default is `true`.
@@ -81,14 +83,14 @@ Optional:
 
 Required:
 
-- `condition_operator` (String) How the value is compared, such as `equals` or `greater_than`.
-- `condition_type` (String) What the condition reads, such as `status` or a metric.
-- `condition_value` (String) The value compared against, such as `DiskPressure`.
+- `condition_operator` (String) How the value is compared: `eq` or `neq` for a state; `gt`, `gte`, `lt`, `lte`, `eq` or `neq` for a number.
+- `condition_type` (String) What the condition reads. A `cluster` rule takes `cluster_state`, `gitops_sync`, `metric_threshold`, `metric_absence` or `security_findings`; a `cluster_resource` rule takes `resource_state` or `job_status`. The platform refuses a condition its evaluator cannot read and says why.
+- `condition_value` (String) For a state condition, the state compared against, such as `offline`, `failing`, `down` or `failed`. For `metric_threshold`, the metric key, such as `nodes_not_ready` or `cpu_utilisation_pct`; for `security_findings`, the finding count, such as `critical` or `kev`; for `metric_absence`, `platform_metrics`.
 
 Optional:
 
 - `logical_operator` (String) `AND` or `OR`, joining the condition to the others. The platform default is `AND`.
-- `threshold_value` (Number) Numeric threshold of a metric condition.
+- `threshold_value` (Number) The number the reading is compared with. Required for `metric_threshold`, `metric_absence` and `security_findings`, where `condition_value` names what is read; unused by a state condition.
 
 ## Import
 
@@ -98,5 +100,5 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 
 ```shell
 # Imported by alert id. The first apply writes the configured rules.
-terraform import ankra_alert_rule.disk_pressure 4c2a9e1f-2222-4333-8444-955556666777
+terraform import ankra_alert_rule.node_not_ready 4c2a9e1f-2222-4333-8444-955556666777
 ```

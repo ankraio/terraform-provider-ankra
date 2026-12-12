@@ -173,13 +173,14 @@ resource "ankra_alert_rule" "disk" {
   destination_names = ["ops-slack"]
   rules = [{
     name          = "disk pressure"
-    resource_type = "node"
+    resource_type = "cluster"
     all_clusters  = true
     severity      = %q
     conditions = [{
-      condition_type     = "status"
-      condition_operator = "equals"
-      condition_value    = "DiskPressure"
+      condition_type     = "metric_threshold"
+      condition_operator = "gt"
+      condition_value    = "nodes_disk_pressure"
+      threshold_value    = 0
     }]
   }]
 }
@@ -205,7 +206,7 @@ func TestAccAlertRuleLifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr("ankra_alert_rule.disk", "rule_count", "1"),
 					resource.TestCheckResourceAttr("ankra_alert_rule.disk", "severity", "critical"),
 					resource.TestCheckResourceAttr("ankra_alert_rule.disk", "destination_names.#", "1"),
-					resource.TestCheckResourceAttr("ankra_alert_rule.disk", "rules.0.conditions.0.condition_value", "DiskPressure"),
+					resource.TestCheckResourceAttr("ankra_alert_rule.disk", "rules.0.conditions.0.condition_value", "nodes_disk_pressure"),
 					func(_ *terraform.State) error {
 						rules, _ := fake.lastCreate["rules"].([]any)
 						if len(rules) != 1 {

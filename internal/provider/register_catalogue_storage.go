@@ -31,5 +31,6 @@ func catalogueAndStorageDataSources() []func() datasource.DataSource {
 		NewObjectStorageBucketsDataSource,
 		NewRegistryProjectsDataSource,
 		NewRegistryRobotsDataSource,
+		NewRegistryImagesDataSource,
 	}
 }

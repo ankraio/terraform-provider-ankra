@@ -763,6 +763,35 @@ var providerCredentialKinds = []providerCredentialKind{
 		},
 	},
 	{
+		typeSuffix: "transip_credential",
+		provider:   "transip",
+		label:      "TransIP",
+		command:    "ankra credentials transip create",
+		description: "A TransIP API key pair credential, referenced by `ankra_managed_cluster.credential_id` with `provider_name = \"transip\"`. " +
+			"Creating it signs in to TransIP with the key pair before anything is stored, and the private key is stored in Vault and never returned. " +
+			"**A TransIP key pair reaches the whole TransIP account**, domains and invoices included, and cannot be limited to Kubernetes, " +
+			"so create it in an account that holds only what Ankra should manage. A key pair that only accepts whitelisted IP addresses " +
+			"needs the addresses Ankra calls from on its list. TransIP is in closed beta; an organisation without it gets a 404. " +
+			"Never put the private key in a `.tf` file: read it with `file()` from a path outside the repository, or pass it in a sensitive variable.",
+		strings: []credentialStringSetting{
+			{
+				name: "login",
+				description: "Login of the TransIP control panel account the key pair belongs to. It names the account, so changing it replaces the credential. " +
+					"The platform never returns it, so a change made outside Terraform is not detected.",
+				required: true,
+			},
+			{
+				name: "private_key",
+				description: "Private key of the TransIP API key pair, PEM encoded with its BEGIN and END lines, as TransIP shows it once when the key pair is made." +
+					credentialRotatesNote + " A rotation keeps the login, so the new key must belong to the same account: make a new key pair for that login " +
+					"and supply its private key. The platform checks it with TransIP, and reads every cluster that uses the credential with it, before it stores it.",
+				required:  true,
+				sensitive: true,
+				rotatable: true,
+			},
+		},
+	},
+	{
 		typeSuffix:  "proxmox_credential",
 		provider:    "proxmox",
 		label:       "Proxmox VE",
