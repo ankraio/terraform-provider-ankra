@@ -58,3 +58,13 @@ func refuseCreateOverSensitiveStoredSettings(diagnostics *diag.Diagnostics, subj
 	}
 	return refuseCreateWithChanges(diagnostics, subject, importCommand, lines)
 }
+
+// refuseUpdateOverChangedSensitiveSettings refuses an update over sensitive
+// settings changed since the last refresh, showing neither value.
+func refuseUpdateOverChangedSensitiveSettings(diagnostics *diag.Diagnostics, subject string, changes storedSettingChanges) bool {
+	lines := make([]string, len(changes))
+	for index, change := range changes {
+		lines[index] = change.name + " (the values are sensitive and not shown)"
+	}
+	return refuseUpdateWithChanges(diagnostics, subject, lines)
+}

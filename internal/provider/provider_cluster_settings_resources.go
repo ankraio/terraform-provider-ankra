@@ -31,7 +31,7 @@ const providerSettingsImportedKey = "provider_settings_imported"
 const upcloudGatewayPlanOutage = "Changing the UpCloud NAT gateway plan interrupts the cluster's outbound internet access for several " +
 	"minutes while UpCloud rebuilds the gateway. Apply it at a quiet time."
 
-const ovhGatewayModelChange = "Changing the OVH gateway model replaces the cluster's managed gateway, which can interrupt its outbound access."
+const ovhGatewayModelChange = "Changing the OVH gateway model resizes the cluster's managed gateway in place; the gateway and its interfaces are kept."
 
 var (
 	_ resource.ResourceWithImportState = (*upcloudClusterSettingsResource)(nil)
@@ -73,7 +73,9 @@ func (settings *upcloudClusterSettingsResource) Schema(_ context.Context, _ reso
 			"rebuilds the gateway. The platform cannot read the gateway plan or the zone pool back, so both keep the configured " +
 			"value, and the first apply after an import records them without sending them. Zones can only be added (the cluster " +
 			"must run the `wireguard_mesh` network mode and keep at least 3 zones), so removing one fails the plan. Creating the " +
-			"resource adopts a stored load balancer plan that matches and is refused over a different one: import it first. " +
+			"resource adopts a stored load balancer plan that matches and is refused over a different one, or, when none is " +
+			"recorded, over load balancers UpCloud runs on another plan: import it first. Because the gateway plan and zone pool " +
+			"cannot be read back, a create that sets either is refused too: import the settings, and the first apply records them. " +
 			"Destroy leaves every setting as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":         clusterSettingsIDAttribute("The cluster id."),
@@ -176,6 +178,14 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 		if _, ok := resolveProvisionedLane(ctx, apiClient, clusterID, []string{client.LaneUpCloud}, "This setting", diagnostics); !ok {
 			return false
 		}
+		if !plan.GatewayPlan.IsNull() || !plan.Zones.IsNull() {
+			diagnostics.AddError("Gateway plan and zones need an import",
+				fmt.Sprintf("The platform stores cluster %s's NAT gateway plan and zone pool but cannot read them back, so a create cannot "+
+					"tell whether gateway_plan or zones would change them, and an added zone cannot be removed. Import the settings "+
+					"first (terraform import <address> %s): the first apply after an import records them without sending them. "+
+					"Nothing was changed.", clusterID, clusterID))
+			return false
+		}
 		if !plan.LoadBalancerPlan.IsNull() {
 			storedPlan, readError := apiClient.GetUpcloudLoadBalancerPlan(ctx, clusterID)
 			if readError != nil {
@@ -185,6 +195,15 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 			var changes storedSettingChanges
 			if storedPlan != nil {
 				changes.add("load_balancer_plan", quotedSetting(storedPlan), knownStringSetting(plan.LoadBalancerPlan))
+			} else {
+				observed, observeError := apiClient.GetUpcloudObservedIngressPlans(ctx, clusterID)
+				if observeError != nil {
+					diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(observeError, clusterID))
+					return false
+				}
+				if len(observed) > 0 {
+					changes.add("load_balancer_plan (as UpCloud runs it)", listSetting(observed), listSetting([]string{plan.LoadBalancerPlan.ValueString()}))
+				}
 			}
 			if refuseCreateOverStoredSettings(diagnostics, "a load balancer plan for cluster "+clusterID, "terraform import <address> "+clusterID,
 				changes) {
@@ -201,6 +220,18 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 	var storedLoadBalancerPlan, storedGatewayPlan types.String
 	if state != nil {
 		storedLoadBalancerPlan, storedGatewayPlan = state.LoadBalancerPlan, state.GatewayPlan
+	}
+	if state != nil && isChanged(plan.LoadBalancerPlan, storedLoadBalancerPlan) && !state.LoadBalancerPlan.IsNull() {
+		current, readError := apiClient.GetUpcloudLoadBalancerPlan(ctx, clusterID)
+		if readError != nil {
+			diagnostics.AddError("Unable to read the load balancer plan", clusterSettingsErrorText(readError, clusterID))
+			return false
+		}
+		var changed storedSettingChanges
+		changed.add("load_balancer_plan", quotedSetting(current), state.LoadBalancerPlan.String())
+		if refuseUpdateOverChangedSettings(diagnostics, "the load balancer plan of cluster "+clusterID, changed) {
+			return false
+		}
 	}
 	if isChanged(plan.LoadBalancerPlan, storedLoadBalancerPlan) {
 		if setError := apiClient.SetUpcloudLoadBalancerPlan(ctx, clusterID, plan.LoadBalancerPlan.ValueString()); setError != nil {
@@ -290,8 +321,9 @@ func (settings *ovhClusterSettingsResource) Metadata(_ context.Context, request 
 func (settings *ovhClusterSettingsResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	response.Schema = schema.Schema{
 		MarkdownDescription: "Day-2 settings of an OVHcloud cluster Ankra provisions (`ankra cluster ovh gateway-model`): the model of " +
-			"its managed gateway. The plan warns before the model is sent. The platform cannot read the model back, so " +
-			"`gateway_model` keeps the configured value, and the first apply after an import records it without sending it. " +
+			"its managed gateway. The plan warns before the model is sent; OVHcloud resizes the gateway in place. The platform " +
+			"cannot read the model back, so `gateway_model` keeps the configured value, a create is refused, and the settings are " +
+			"imported instead: the first apply after an import records the model without sending it. " +
 			"Destroy leaves the gateway as it is.",
 		Attributes: map[string]schema.Attribute{
 			"id":         clusterSettingsIDAttribute("The cluster id."),
@@ -305,13 +337,16 @@ func (settings *ovhClusterSettingsResource) Schema(_ context.Context, _ resource
 	}
 }
 
+// Create refuses: the platform stores the gateway model but cannot read it
+// back, so a create cannot tell what it would change.
 func (settings *ovhClusterSettingsResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
 	var plan ovhClusterSettingsModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if settings.write(ctx, &plan, true, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
-		response.Diagnostics.Append(trackScope(ctx, settings.client, response.Private)...)
-	}
+	clusterID := plan.ClusterID.ValueString()
+	response.Diagnostics.AddError("Gateway model needs an import",
+		fmt.Sprintf("The platform stores cluster %s's gateway model but cannot read it back, so a create cannot tell whether "+
+			"gateway_model would change it. Import the settings first (terraform import <address> %s): the first apply after an "+
+			"import records the model without sending it. Nothing was changed.", clusterID, clusterID))
 }
 
 func (settings *ovhClusterSettingsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
@@ -328,7 +363,7 @@ func (settings *ovhClusterSettingsResource) Update(ctx context.Context, request 
 				"Make sure it matches what the cluster runs.")
 		return
 	}
-	if settings.write(ctx, &plan, false, &response.Diagnostics) {
+	if settings.write(ctx, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}
 }
@@ -345,7 +380,6 @@ func (settings *ovhClusterSettingsResource) ModifyPlan(ctx context.Context, requ
 		return
 	}
 	if request.State.Raw.IsNull() {
-		response.Diagnostics.AddAttributeWarning(path.Root("gateway_model"), "Gateway model will be sent", ovhGatewayModelChange)
 		return
 	}
 	var state ovhClusterSettingsModel
@@ -357,17 +391,12 @@ func (settings *ovhClusterSettingsResource) ModifyPlan(ctx context.Context, requ
 	}
 }
 
-func (settings *ovhClusterSettingsResource) write(ctx context.Context, plan *ovhClusterSettingsModel, isCreate bool, diagnostics *diag.Diagnostics) bool {
+func (settings *ovhClusterSettingsResource) write(ctx context.Context, plan *ovhClusterSettingsModel, diagnostics *diag.Diagnostics) bool {
 	apiClient := settings.requireClient(diagnostics)
 	if apiClient == nil || diagnostics.HasError() {
 		return false
 	}
 	clusterID := plan.ClusterID.ValueString()
-	if isCreate {
-		if _, ok := resolveProvisionedLane(ctx, apiClient, clusterID, []string{client.LaneOVH}, "The gateway model", diagnostics); !ok {
-			return false
-		}
-	}
 	if setError := apiClient.SetOVHGatewayModel(ctx, clusterID, plan.GatewayModel.ValueString()); setError != nil {
 		diagnostics.AddError("Unable to change the gateway model", clusterSettingsErrorText(setError, clusterID))
 		return false

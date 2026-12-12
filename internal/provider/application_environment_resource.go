@@ -140,9 +140,10 @@ func (environment *applicationEnvironmentResource) Schema(_ context.Context, _ r
 			"refresh saw as the expected one, so a layer changed between plan and apply is refused. Creating the resource adopts " +
 			"the stored layer and operating expectations when the configuration matches them and writes nothing; when a level, " +
 			"area, limit or expectation differs, is left out or is added to a stored layer, the create is refused and the error " +
-			"names each one as `stored -> configured`: import it first. The name is changed only after the layer is written. " +
+			"names each one as `stored -> configured`: import it first. The name is checked the same way on create; an update " +
+			"renames the environment after its layer is written, and refuses when it was renamed since the last refresh. " +
 			"Removing the layer's level, areas or limits stays imperative (`ankra application autonomy set`). Operating " +
-			"expectations are adopted as a new revision over the revision the last refresh saw. " +
+			"expectations are adopted as a new revision over the revision the last refresh saw, keeping their routine care. " +
 			"Each part is written only when it changes. A caller confined to a project manages only environments placed in it. " +
 			"Cloning an environment onto another cluster stays imperative. Destroy leaves the environment's settings as they are.",
 		Attributes: attributes,
@@ -185,44 +186,64 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 		return false
 	}
 	store := applicationEnvironmentStore(apiClient, applicationID, environmentID)
-	var written []string
+	importCommand := "terraform import <address> " + applicationID + "/" + environmentID
+	isRenamed := state != nil && !plan.Name.IsUnknown() && !plan.Name.Equal(state.Name)
+	isExpectationsChanged := plan.OperatingExpectations != nil && (state == nil || state.OperatingExpectations == nil ||
+		!operatingExpectationsEqual(*state.OperatingExpectations, *plan.OperatingExpectations))
 	var storedExpectations *client.OperatingExpectationsRevision
+	if isExpectationsChanged {
+		expectations, readError := apiClient.GetOperatingExpectations(ctx, applicationID, environmentID)
+		if readError != nil {
+			diagnostics.AddError("Unable to read the operating expectations", readError.Error())
+			return false
+		}
+		storedExpectations = expectations
+	}
+	var storedLayer *client.AutonomyLayer
 	if state == nil {
 		stored, changes, isRead := autonomyLayerReadStored(ctx, store, applicationEnvironmentParts(plan), diagnostics)
 		if !isRead {
 			return false
 		}
-		if plan.OperatingExpectations != nil {
-			expectations, readError := apiClient.GetOperatingExpectations(ctx, applicationID, environmentID)
-			if readError != nil {
-				diagnostics.AddError("Unable to read the operating expectations", readError.Error())
-				return false
-			}
-			storedExpectations = expectations
-			changes = append(changes, operatingExpectationsChanges(expectations, plan.OperatingExpectations)...)
+		storedLayer = stored
+		if !plan.Name.IsUnknown() {
+			changes.add("name", strconv.Quote(current.Name), knownStringSetting(plan.Name))
 		}
-		importCommand := "terraform import <address> " + applicationID + "/" + environmentID
-		if refuseCreateOverStoredSettings(diagnostics, "a \"who runs it\" layer or operating expectations for environment "+environmentID,
-			importCommand, changes) {
+		changes = append(changes, operatingExpectationsChanges(storedExpectations, plan.OperatingExpectations)...)
+		if refuseCreateOverStoredSettings(diagnostics, "settings for environment "+environmentID, importCommand, changes) {
 			return false
-		}
-		isWritten, isAdopted := autonomyLayerAdoptOrWrite(ctx, store, applicationEnvironmentParts(plan), stored, private, diagnostics)
-		if !isAdopted {
-			return false
-		}
-		if isWritten {
-			written = append(written, "the environment's \"who runs it\" layer")
 		}
 	} else {
-		isWritten, isUpdated := autonomyLayerUpdate(ctx, store, applicationEnvironmentParts(plan), applicationEnvironmentParts(state), seen, private, diagnostics)
-		if !isUpdated {
+		if isExpectationsChanged && storedExpectations != nil && state.OperatingExpectations == nil &&
+			refuseCreateOverStoredSettings(diagnostics, "operating expectations for environment "+environmentID, importCommand,
+				operatingExpectationsChanges(storedExpectations, plan.OperatingExpectations)) {
 			return false
 		}
-		if isWritten {
-			written = append(written, "the environment's \"who runs it\" layer")
+		var changed storedSettingChanges
+		if isRenamed {
+			changed.add("name", strconv.Quote(current.Name), knownStringSetting(state.Name))
+		}
+		if isExpectationsChanged && storedExpectations != nil && state.OperatingExpectations != nil {
+			changed.add("operating_expectations_revision", strconv.FormatInt(storedExpectations.Revision, 10), state.OperatingExpectationsRevision.String())
+		}
+		if refuseUpdateOverChangedSettings(diagnostics, "settings of environment "+environmentID, changed) {
+			return false
 		}
 	}
-	if !plan.Name.IsUnknown() && plan.Name.ValueString() != current.Name {
+	var written []string
+	var isLayerWritten, isLayerDone bool
+	if state == nil {
+		isLayerWritten, isLayerDone = autonomyLayerAdoptOrWrite(ctx, store, applicationEnvironmentParts(plan), storedLayer, private, diagnostics)
+	} else {
+		isLayerWritten, isLayerDone = autonomyLayerUpdate(ctx, store, applicationEnvironmentParts(plan), applicationEnvironmentParts(state), seen, private, diagnostics)
+	}
+	if !isLayerDone {
+		return false
+	}
+	if isLayerWritten {
+		written = append(written, "the environment's \"who runs it\" layer")
+	}
+	if isRenamed {
 		if renameError := apiClient.RenameApplicationEnvironment(ctx, applicationID, environmentID, plan.Name.ValueString()); renameError != nil {
 			diagnostics.AddError("Unable to rename the environment", alreadyWritten(renameError.Error(), written))
 			return false
@@ -232,7 +253,7 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 		plan.Name = types.StringValue(current.Name)
 	}
 	plan.Role = types.StringValue(current.Role)
-	if !environment.writeExpectations(ctx, apiClient, plan, state, storedExpectations, written, diagnostics) {
+	if !environment.writeExpectations(ctx, apiClient, plan, state, storedExpectations, isExpectationsChanged, written, diagnostics) {
 		return false
 	}
 	plan.ID = types.StringValue(applicationID + "/" + environmentID)
@@ -240,12 +261,12 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 }
 
 // writeExpectations adopts the planned operating expectations when they
-// changed. On create, stored is the current revision, already checked to match
-// the plan; on update the expected revision is the one in state, so a revision
-// adopted since the last refresh is refused.
+// changed. stored is the current revision, read and checked before any write:
+// adopted as it is when the plan matches it and the state holds none, and
+// otherwise the revision a new one is adopted over, keeping its routine care.
 func (environment *applicationEnvironmentResource) writeExpectations(ctx context.Context, apiClient *client.Client, plan, state *applicationEnvironmentModel,
-	stored *client.OperatingExpectationsRevision, written []string, diagnostics *diag.Diagnostics) bool {
-	if plan.OperatingExpectations == nil {
+	stored *client.OperatingExpectationsRevision, isChanged bool, written []string, diagnostics *diag.Diagnostics) bool {
+	if plan.OperatingExpectations == nil || !isChanged {
 		if plan.OperatingExpectationsRevision.IsUnknown() {
 			plan.OperatingExpectationsRevision = types.Int64Null()
 			if state != nil {
@@ -254,17 +275,17 @@ func (environment *applicationEnvironmentResource) writeExpectations(ctx context
 		}
 		return true
 	}
-	if state != nil && state.OperatingExpectations != nil && operatingExpectationsEqual(*state.OperatingExpectations, *plan.OperatingExpectations) {
-		plan.OperatingExpectationsRevision = state.OperatingExpectationsRevision
-		return true
-	}
-	if state == nil && stored != nil {
+	if stored != nil && (state == nil || state.OperatingExpectations == nil) {
 		plan.OperatingExpectationsRevision = types.Int64Value(stored.Revision)
 		return true
 	}
 	expectedRevision := int64(0)
-	if state != nil && !state.OperatingExpectationsRevision.IsNull() && !state.OperatingExpectationsRevision.IsUnknown() {
-		expectedRevision = state.OperatingExpectationsRevision.ValueInt64()
+	routineCare := operatingExpectationsRoutineCare
+	if stored != nil {
+		expectedRevision = stored.Revision
+		if stored.Expectations.RoutineCare != "" {
+			routineCare = stored.Expectations.RoutineCare
+		}
 	}
 	applicationID, environmentID := plan.ApplicationID.ValueString(), plan.EnvironmentID.ValueString()
 	adopted, adoptError := apiClient.AdoptOperatingExpectations(ctx, applicationID, environmentID, client.OperatingExpectations{
@@ -274,7 +295,7 @@ func (environment *applicationEnvironmentResource) writeExpectations(ctx context
 		DataLossMinutes:     plan.OperatingExpectations.DataLossMinutes.ValueInt64(),
 		RetentionDays:       plan.OperatingExpectations.RetentionDays.ValueInt64(),
 		MonthlyBudgetCents:  plan.OperatingExpectations.MonthlyBudgetCents.ValueInt64(),
-		RoutineCare:         operatingExpectationsRoutineCare,
+		RoutineCare:         routineCare,
 	}, expectedRevision)
 	if adoptError != nil {
 		diagnostics.AddError("Unable to adopt the operating expectations", alreadyWritten(adoptError.Error(), written))

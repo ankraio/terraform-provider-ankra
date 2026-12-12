@@ -127,11 +127,32 @@ func (backup *applicationDatabaseBackupResource) Create(ctx context.Context, req
 }
 
 func (backup *applicationDatabaseBackupResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan applicationDatabaseBackupModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if backup.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	apiClient := backup.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, state applicationDatabaseBackupModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	plan.ID, plan.DatabaseStatus = state.ID, state.DatabaseStatus
+	if !plan.Enabled.Equal(state.Enabled) {
+		applicationID := plan.ApplicationID.ValueString()
+		stored, readError := apiClient.GetApplicationDatabaseBackup(ctx, applicationID)
+		if readError != nil {
+			response.Diagnostics.AddError("Unable to read the database backup default", readError.Error())
+			return
+		}
+		var changed storedSettingChanges
+		changed.add("enabled", boolSetting(stored.Enabled), state.Enabled.String())
+		if refuseUpdateOverChangedSettings(&response.Diagnostics, "the database backup default of application "+applicationID, changed) ||
+			!backup.write(ctx, &plan, &response.Diagnostics) {
+			return
+		}
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
 func (backup *applicationDatabaseBackupResource) write(ctx context.Context, plan *applicationDatabaseBackupModel, diagnostics *diag.Diagnostics) bool {
@@ -267,11 +288,32 @@ func (policy *applicationProvenancePolicyResource) Create(ctx context.Context, r
 }
 
 func (policy *applicationProvenancePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan applicationProvenancePolicyModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if policy.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	apiClient := policy.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, state applicationProvenancePolicyModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	plan.ID, plan.EffectiveMode = state.ID, state.EffectiveMode
+	if !plan.Mode.Equal(state.Mode) {
+		applicationID := plan.ApplicationID.ValueString()
+		stored, readError := apiClient.GetApplicationProvenancePolicy(ctx, applicationID)
+		if readError != nil {
+			response.Diagnostics.AddError("Unable to read the application's provenance mode", readError.Error())
+			return
+		}
+		var changed storedSettingChanges
+		changed.add("mode", quotedSetting(stored.ApplicationMode), state.Mode.String())
+		if refuseUpdateOverChangedSettings(&response.Diagnostics, "the provenance mode of application "+applicationID, changed) ||
+			!policy.write(ctx, &plan, &response.Diagnostics) {
+			return
+		}
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
 func (policy *applicationProvenancePolicyResource) write(ctx context.Context, plan *applicationProvenancePolicyModel, diagnostics *diag.Diagnostics) bool {
@@ -436,11 +478,34 @@ func (profiles *pipelineWorkspaceProfilesResource) ModifyPlan(ctx context.Contex
 }
 
 func (profiles *pipelineWorkspaceProfilesResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan pipelineWorkspaceProfilesModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if profiles.write(ctx, &plan, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	apiClient := profiles.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, state pipelineWorkspaceProfilesModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	plan.ID = state.ID
+	if !sameJSON([]byte(plan.ProfilesJSON.ValueString()), []byte(state.ProfilesJSON.ValueString())) {
+		repositoryID := plan.RepositoryID.ValueString()
+		stored, readError := apiClient.GetWorkspaceProfiles(ctx, repositoryID)
+		if readError != nil {
+			response.Diagnostics.AddError("Unable to read the workspace profiles", readError.Error())
+			return
+		}
+		var changed storedSettingChanges
+		if !sameJSON(stored, []byte(state.ProfilesJSON.ValueString())) {
+			changed.add("profiles_json", "stored", "in state")
+		}
+		if refuseUpdateOverChangedSensitiveSettings(&response.Diagnostics, "the workspace profiles of pipeline repository "+repositoryID, changed) ||
+			!profiles.write(ctx, &plan, &response.Diagnostics) {
+			return
+		}
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
 func (profiles *pipelineWorkspaceProfilesResource) write(ctx context.Context, plan *pipelineWorkspaceProfilesModel, diagnostics *diag.Diagnostics) bool {
@@ -491,6 +556,8 @@ func (profiles *pipelineWorkspaceProfilesResource) Delete(ctx context.Context, r
 	if response.Diagnostics.HasError() {
 		return
 	}
+	response.Diagnostics.AddWarning("Workspace profiles cleared",
+		"Destroy clears the repository's workspace profiles, so its workspaces take their image from the repository's pipeline again.")
 	_, clearError := apiClient.SetWorkspaceProfiles(ctx, state.RepositoryID.ValueString(), json.RawMessage(`{}`))
 	if clearError == nil || deletedWhenNotFound(ctx, clearError, apiClient, request.Private, &response.Diagnostics) || response.Diagnostics.HasError() {
 		return

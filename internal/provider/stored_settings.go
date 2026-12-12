@@ -61,23 +61,47 @@ func knownStringSetting(value types.String) string {
 // platform already stores, naming each setting as stored -> configured. It
 // reports whether it refused.
 func refuseCreateOverStoredSettings(diagnostics *diag.Diagnostics, subject, importCommand string, changes storedSettingChanges) bool {
+	return refuseCreateWithChanges(diagnostics, subject, importCommand, changeLines(changes))
+}
+
+// refuseCreateWithChanges adds the create refusal for the changes lines names;
+// it reports whether there was any change to refuse.
+func refuseCreateWithChanges(diagnostics *diag.Diagnostics, subject, importCommand string, lines []string) bool {
+	return refuseWithLines(diagnostics, "Stored settings differ from the configuration",
+		"The platform already stores "+subject+", and creating the resource would change it while the plan shows only what is "+
+			"configured, not what it replaces (stored -> configured):",
+		"Import it first ("+importCommand+") so the plan shows each change, or make the configuration match what is stored. "+
+			"Nothing was changed.", lines)
+}
+
+// refuseUpdateOverChangedSettings refuses an update when a setting it would
+// write is no longer stored as the last refresh saw it, naming each setting
+// as stored -> in state. It reports whether it refused.
+func refuseUpdateOverChangedSettings(diagnostics *diag.Diagnostics, subject string, changes storedSettingChanges) bool {
+	return refuseUpdateWithChanges(diagnostics, subject, changeLines(changes))
+}
+
+// refuseUpdateWithChanges adds the update refusal for the changes lines
+// names; it reports whether there was any change to refuse.
+func refuseUpdateWithChanges(diagnostics *diag.Diagnostics, subject string, lines []string) bool {
+	return refuseWithLines(diagnostics, "Stored settings changed since the last refresh",
+		"The platform no longer stores "+subject+" as the last refresh saw it, and this apply would overwrite that change "+
+			"(stored -> in state):",
+		"Run plan again to review the change. Nothing was changed.", lines)
+}
+
+func changeLines(changes storedSettingChanges) []string {
 	lines := make([]string, len(changes))
 	for index, change := range changes {
 		lines[index] = fmt.Sprintf("%s: %s -> %s", change.name, change.stored, change.configured)
 	}
-	return refuseCreateWithChanges(diagnostics, subject, importCommand, lines)
+	return lines
 }
 
-// refuseCreateWithChanges adds the refusal for the changes lines names; it
-// reports whether there was any change to refuse.
-func refuseCreateWithChanges(diagnostics *diag.Diagnostics, subject, importCommand string, lines []string) bool {
+func refuseWithLines(diagnostics *diag.Diagnostics, summary, lead, follow string, lines []string) bool {
 	if len(lines) == 0 {
 		return false
 	}
-	diagnostics.AddError("Stored settings differ from the configuration",
-		"The platform already stores "+subject+", and creating the resource would change it while the plan shows only what is "+
-			"configured, not what it replaces:\n\n  "+strings.Join(lines, "\n  ")+
-			"\n\nImport it first ("+importCommand+") so the plan shows each change, or make the configuration match what is stored. "+
-			"Nothing was changed.")
+	diagnostics.AddError(summary, lead+"\n\n  "+strings.Join(lines, "\n  ")+"\n\n"+follow)
 	return true
 }

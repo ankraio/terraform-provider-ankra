@@ -47,6 +47,7 @@ type applicationOperationsFake struct {
 	backupWrites       int
 	provenanceWrites   int
 	profileWrites      int
+	expectationWrites  int
 }
 
 func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
@@ -171,6 +172,7 @@ func newApplicationOperationsFake(t *testing.T) *applicationOperationsFake {
 			return
 		}
 		delete(body, "expected_revision")
+		fake.expectationWrites++
 		fake.expectations = body
 		fake.revision++
 		writeJSON(t, writer, http.StatusOK, expectationsView())
@@ -320,13 +322,22 @@ resource "ankra_application_environment" "production" {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: config("production", 50000),
+				Config:      config("production", 50000),
+				ExpectError: regexp.MustCompile(`(?s)Stored settings differ.*name: "prod-eu" -> "production"`),
+			},
+			{
+				PreConfig: func() {
+					if fake.renames != 0 || len(fake.layerWrites) != 0 {
+						t.Errorf("a refused create must write nothing: %d renames, %v", fake.renames, fake.layerWrites)
+					}
+				},
+				Config: config("prod-eu", 50000),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("ankra_application_environment.production", "role", "production"),
 					resource.TestCheckResourceAttr("ankra_application_environment.production", "operating_expectations_revision", "1"),
 					func(_ *terraform.State) error {
-						if fake.environmentName != "production" || fake.environmentLayers[operationsFakeEnvironmentID] == nil {
-							return fmt.Errorf("the create must rename the environment and store its layer")
+						if fake.renames != 0 || fake.environmentLayers[operationsFakeEnvironmentID] == nil {
+							return fmt.Errorf("the create must store the layer and rename nothing: %d renames", fake.renames)
 						}
 						return nil
 					},
@@ -572,17 +583,21 @@ func TestAccApplicationEnvironmentRefusesToDropAStoredAreaOrLimit(t *testing.T) 
 	fake.environmentLayers[operationsFakeEnvironmentID] = autonomyStoredLayer(
 		map[string]any{"keep_it_safe": "you_run_it", "ship_changes": "ankra_runs_it"},
 		map[string]any{"monthly_cost_increase_cents": 5000, "may_change_data": false})
-	config := func(areas, limits string) string {
+	config := func(areas, limits string, names ...string) string {
+		name := "prod-eu"
+		if len(names) > 0 {
+			name = names[0]
+		}
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_application_environment" "production" {
   application_id = %q
   environment_id = %q
-  name           = "production"
+  name           = %q
   level          = "together"
   areas          = %s
   limits         = %s
 }
-`, operationsFakeApplicationID, operationsFakeEnvironmentID, areas, limits)
+`, operationsFakeApplicationID, operationsFakeEnvironmentID, name, areas, limits)
 	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -599,10 +614,20 @@ resource "ankra_application_environment" "production" {
 					}
 				},
 				Config: config(`{ ship_changes = "ankra_runs_it", keep_it_safe = "you_run_it" }`,
+					`{ may_change_data = false, monthly_cost_increase_cents = 5000 }`, "production"),
+				ExpectError: regexp.MustCompile(`(?s)Stored settings differ.*name: "prod-eu" -> "production"`),
+			},
+			{
+				PreConfig: func() {
+					if len(fake.layerWrites) != 0 || fake.renames != 0 {
+						t.Errorf("a refused create must write nothing: %v, %d renames", fake.layerWrites, fake.renames)
+					}
+				},
+				Config: config(`{ ship_changes = "ankra_runs_it", keep_it_safe = "you_run_it" }`,
 					`{ may_change_data = false, monthly_cost_increase_cents = 5000 }`),
 				Check: func(_ *terraform.State) error {
-					if len(fake.layerWrites) != 0 || fake.renames != 1 {
-						return fmt.Errorf("the create must adopt the matching layer and rename once: %v, %d renames", fake.layerWrites, fake.renames)
+					if len(fake.layerWrites) != 0 || fake.renames != 0 {
+						return fmt.Errorf("the create must adopt the matching layer and rename nothing: %v, %d renames", fake.layerWrites, fake.renames)
 					}
 					return nil
 				},

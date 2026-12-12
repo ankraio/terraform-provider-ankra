@@ -55,9 +55,10 @@ func newClusterOperationsFake(t *testing.T) *clusterOperationsFake {
 		rows := []map[string]any{}
 		for id, kind := range kinds {
 			if wanted == "" || wanted == id {
-				row := map[string]any{"id": id, "name": "cluster-" + kind, "kind": kind, "state": "running"}
+				row := map[string]any{"id": id, "name": "cluster-" + kind, "kind": kind, "state": "running",
+					"environment": "production", "environment_source": "default"}
 				if environment, set := fake.environments[id]; set {
-					row["environment"] = environment
+					row["environment"], row["environment_source"] = environment, "person"
 				}
 				rows = append(rows, row)
 			}
@@ -355,17 +356,39 @@ resource "ankra_ovh_cluster_settings" "prod" {
 `, operationsFakeUpcloudID, gatewayPlan, zones, operationsFakeOVHID, model)
 	}
 	pool := `["fi-hel1", "fi-hel2", "de-fra1"]`
+	sentNothing := func() {
+		if len(fake.gatewayPlans) != 0 || len(fake.ovhModels) != 0 || len(fake.zones) != 3 || fake.loadBalancerWrites != 0 {
+			t.Errorf("a refused create must send nothing: gateway plans %v, models %v, zones %v", fake.gatewayPlans, fake.ovhModels, fake.zones)
+		}
+	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
+				Config:      config("standard", pool, "s"),
+				ExpectError: regexp.MustCompile(`(?s)needs an import`),
+			},
+			{PreConfig: sentNothing, ResourceName: "ankra_upcloud_cluster_settings.prod", ImportState: true, ImportStateId: operationsFakeUpcloudID,
+				ImportStatePersist: true, Config: config("standard", pool, "s")},
+			{ResourceName: "ankra_ovh_cluster_settings.prod", ImportState: true, ImportStateId: operationsFakeOVHID, ImportStatePersist: true,
+				Config: config("standard", pool, "s")},
+			{
 				Config: config("standard", pool, "s"),
-				Check:  resource.TestCheckResourceAttr("ankra_upcloud_cluster_settings.prod", "load_balancer_plan", "production-small"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ankra_upcloud_cluster_settings.prod", "load_balancer_plan", "production-small"),
+					func(_ *terraform.State) error {
+						if len(fake.gatewayPlans) != 0 || len(fake.ovhModels) != 0 || fake.loadBalancerWrites != 1 {
+							return fmt.Errorf("the first apply after an import records the unreadable settings and writes the load balancer plan: "+
+								"gateway plans %v, models %v, %d load balancer writes", fake.gatewayPlans, fake.ovhModels, fake.loadBalancerWrites)
+						}
+						return nil
+					},
+				),
 			},
 			{
 				Config: config("standard", `["fi-hel1", "fi-hel2", "de-fra1", "nl-ams1"]`, "m"),
 				Check: func(_ *terraform.State) error {
-					if len(fake.gatewayPlans) != 1 || len(fake.zones) != 4 || len(fake.ovhModels) != 2 {
+					if len(fake.gatewayPlans) != 0 || len(fake.zones) != 4 || len(fake.ovhModels) != 1 {
 						return fmt.Errorf("only changed settings may be written: gateway plans %v, zones %v, models %v", fake.gatewayPlans, fake.zones, fake.ovhModels)
 					}
 					return nil
@@ -377,12 +400,12 @@ resource "ankra_ovh_cluster_settings" "prod" {
 			},
 			{
 				Config: fake.providerBlock() + fmt.Sprintf(`
-resource "ankra_ovh_cluster_settings" "wrong" {
+resource "ankra_ovh_cluster_settings" "other" {
   cluster_id    = %q
   gateway_model = "m"
 }
-`, operationsFakeUpcloudID),
-				ExpectError: regexp.MustCompile("Cluster kind not served"),
+`, operationsFakeHetznerID),
+				ExpectError: regexp.MustCompile("Gateway model needs an import"),
 			},
 		},
 	})

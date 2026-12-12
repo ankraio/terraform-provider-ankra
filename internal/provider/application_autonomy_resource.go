@@ -171,6 +171,24 @@ func (autonomy *applicationAutonomyResource) Update(ctx context.Context, request
 	if response.Diagnostics.HasError() {
 		return
 	}
+	isAutoFixChanged := !plan.AutoFixBuilds.IsUnknown() && !plan.AutoFixBuilds.Equal(state.AutoFixBuilds)
+	isSetupChanged := !plan.SetupPullRequestAutoMerge.IsUnknown() && !plan.SetupPullRequestAutoMerge.Equal(state.SetupPullRequestAutoMerge)
+	if isAutoFixChanged || isSetupChanged {
+		current := applicationAutonomyModel{ApplicationID: plan.ApplicationID}
+		if !autonomy.readSettings(ctx, apiClient, &current, &response.Diagnostics) {
+			return
+		}
+		var changed storedSettingChanges
+		if isAutoFixChanged {
+			changed.add("auto_fix_builds", current.AutoFixBuilds.String(), state.AutoFixBuilds.String())
+		}
+		if isSetupChanged {
+			changed.add("setup_pull_request_auto_merge", current.SetupPullRequestAutoMerge.String(), state.SetupPullRequestAutoMerge.String())
+		}
+		if refuseUpdateOverChangedSettings(&response.Diagnostics, "settings of application "+plan.ApplicationID.ValueString(), changed) {
+			return
+		}
+	}
 	store := applicationAutonomyStore(apiClient, plan.ApplicationID.ValueString())
 	isWritten, isUpdated := autonomyLayerUpdate(ctx, store, applicationAutonomyParts(&plan), applicationAutonomyParts(&state), request.Private,
 		response.Private, &response.Diagnostics)

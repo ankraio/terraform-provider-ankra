@@ -27,6 +27,9 @@ type Cluster struct {
 	State string `json:"state"`
 	// Environment is the cluster's environment label; nil when none is set.
 	Environment *string `json:"environment,omitempty"`
+	// EnvironmentSource says who chose the label: "person", "automation",
+	// "default" when nobody did and the lane's fallback applies, or "unknown".
+	EnvironmentSource *string `json:"environment_source,omitempty"`
 	// LatestStepError is the newest unrepaired step failure of a cluster
 	// that is still creating; nil otherwise.
 	LatestStepError *ClusterStepError `json:"latest_step_error,omitempty"`

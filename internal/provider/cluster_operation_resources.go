@@ -128,8 +128,9 @@ func (environment *clusterEnvironmentResource) Create(ctx context.Context, reque
 		response.Diagnostics.AddError("Unable to read the cluster's criticality", clusterSettingsErrorText(readError, clusterID))
 		return
 	}
+	isLabelChosen := cluster.Environment != nil && (cluster.EnvironmentSource == nil || *cluster.EnvironmentSource != "default")
 	var changes storedSettingChanges
-	if cluster.Environment != nil {
+	if isLabelChosen {
 		changes.add("environment", quotedSetting(cluster.Environment), knownStringSetting(plan.Environment))
 	}
 	if !plan.Criticality.IsUnknown() {
@@ -139,10 +140,12 @@ func (environment *clusterEnvironmentResource) Create(ctx context.Context, reque
 		changes) {
 		return
 	}
-	if cluster.Environment != nil {
+	var configuredCriticality types.String
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("criticality"), &configuredCriticality)...)
+	if isLabelChosen {
 		plan.ID = plan.ClusterID
 		plan.Criticality = types.StringValue(criticality)
-	} else if !environment.write(ctx, &plan, &response.Diagnostics) {
+	} else if !environment.write(ctx, &plan, configuredCriticality, &response.Diagnostics) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
@@ -161,8 +164,15 @@ func (environment *clusterEnvironmentResource) ModifyPlan(ctx context.Context, r
 	if response.Diagnostics.HasError() {
 		return
 	}
+	isProduction := state.Environment.ValueString() == "production" || state.Criticality.ValueString() == "production"
+	if isProduction && (plan.Environment.IsUnknown() || plan.Criticality.IsUnknown()) {
+		response.Diagnostics.AddWarning("The cluster may leave production",
+			fmt.Sprintf("Cluster %s is in production, and its planned environment or criticality is not known until apply, so the apply "+
+				"may move it out of production, where Ankra's AI may do more on it unasked.", state.ClusterID.ValueString()))
+		return
+	}
 	isLeaving := func(planned, stored types.String) bool {
-		return stored.ValueString() == "production" && !planned.IsUnknown() && planned.ValueString() != "production"
+		return stored.ValueString() == "production" && planned.ValueString() != "production"
 	}
 	if isLeaving(plan.Environment, state.Environment) || isLeaving(plan.Criticality, state.Criticality) {
 		response.Diagnostics.AddWarning("The cluster leaves production",
@@ -173,21 +183,60 @@ func (environment *clusterEnvironmentResource) ModifyPlan(ctx context.Context, r
 }
 
 func (environment *clusterEnvironmentResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan clusterEnvironmentModel
+	apiClient := environment.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
+	var plan, state clusterEnvironmentModel
+	var configuredCriticality types.String
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if environment.write(ctx, &plan, &response.Diagnostics) {
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("criticality"), &configuredCriticality)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	isCriticalityWritten := !configuredCriticality.IsNull() && !configuredCriticality.Equal(state.Criticality)
+	if plan.Environment.Equal(state.Environment) && !isCriticalityWritten {
+		plan.ID, plan.Criticality = state.ID, state.Criticality
+		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+		return
+	}
+	clusterID := plan.ClusterID.ValueString()
+	cluster, clusterError := apiClient.GetClusterByID(ctx, clusterID)
+	if clusterError != nil || cluster == nil {
+		response.Diagnostics.AddError("Unable to read cluster", fmt.Sprintf("Cluster %s could not be read: %v", clusterID, clusterError))
+		return
+	}
+	var changed storedSettingChanges
+	changed.add("environment", quotedSetting(cluster.Environment), state.Environment.String())
+	if isCriticalityWritten {
+		criticality, readError := apiClient.GetClusterCriticality(ctx, clusterID)
+		if readError != nil {
+			response.Diagnostics.AddError("Unable to read the cluster's criticality", clusterSettingsErrorText(readError, clusterID))
+			return
+		}
+		changed.add("criticality", quotedSetting(&criticality), state.Criticality.String())
+	} else {
+		configuredCriticality = types.StringNull()
+	}
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the environment of cluster "+clusterID, changed) {
+		return
+	}
+	if environment.write(ctx, &plan, configuredCriticality, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}
 }
 
-func (environment *clusterEnvironmentResource) write(ctx context.Context, plan *clusterEnvironmentModel, diagnostics *diag.Diagnostics) bool {
+// write sends the label, and the criticality only when it is configured: an
+// unset one keeps what is stored.
+func (environment *clusterEnvironmentResource) write(ctx context.Context, plan *clusterEnvironmentModel, criticality types.String, diagnostics *diag.Diagnostics) bool {
 	apiClient := environment.requireClient(diagnostics)
 	if apiClient == nil || diagnostics.HasError() {
 		return false
 	}
 	clusterID := plan.ClusterID.ValueString()
 	stored, setError := apiClient.SetClusterEnvironment(ctx, clusterID, client.ClusterEnvironment{
-		Environment: plan.Environment.ValueString(), Criticality: stringPointer(plan.Criticality),
+		Environment: plan.Environment.ValueString(), Criticality: stringPointer(criticality),
 	})
 	if setError != nil {
 		diagnostics.AddError("Unable to set the cluster's environment", clusterSettingsErrorText(setError, clusterID))
@@ -199,12 +248,12 @@ func (environment *clusterEnvironmentResource) write(ctx context.Context, plan *
 		plan.Criticality = types.StringValue(*stored.Criticality)
 		return true
 	}
-	criticality, readError := apiClient.GetClusterCriticality(ctx, clusterID)
+	storedCriticality, readError := apiClient.GetClusterCriticality(ctx, clusterID)
 	if readError != nil {
 		diagnostics.AddError("Unable to read the cluster's criticality", clusterSettingsErrorText(readError, clusterID))
 		return false
 	}
-	plan.Criticality = types.StringValue(criticality)
+	plan.Criticality = types.StringValue(storedCriticality)
 	return true
 }
 
@@ -314,7 +363,13 @@ func (retention *clusterStateSnapshotRetentionResource) ModifyPlan(ctx context.C
 	var plan, state clusterStateSnapshotRetentionModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
-	if response.Diagnostics.HasError() || plan.RetentionDays.IsUnknown() || state.RetentionDays.IsNull() {
+	if response.Diagnostics.HasError() || state.RetentionDays.IsNull() {
+		return
+	}
+	if plan.RetentionDays.IsUnknown() {
+		response.Diagnostics.AddAttributeWarning(path.Root("retention_days"), "Retention may shrink",
+			fmt.Sprintf("The planned window is not known until apply. A window shorter than the current %d days deletes the daily etcd "+
+				"backups that fall outside it; they cannot be brought back.", state.RetentionDays.ValueInt64()))
 		return
 	}
 	if plan.RetentionDays.ValueInt64() < state.RetentionDays.ValueInt64() {
@@ -362,8 +417,31 @@ func (retention *clusterStateSnapshotRetentionResource) Create(ctx context.Conte
 }
 
 func (retention *clusterStateSnapshotRetentionResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan clusterStateSnapshotRetentionModel
+	apiClient := retention.requireClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
+	var plan, state clusterStateSnapshotRetentionModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	if plan.RetentionDays.Equal(state.RetentionDays) {
+		response.Diagnostics.Append(response.State.Set(ctx, &state)...)
+		return
+	}
+	clusterID := plan.ClusterID.ValueString()
+	stored, readError := apiClient.GetStateSnapshotRetention(ctx, clusterID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the state snapshot retention", clusterSettingsErrorText(readError, clusterID))
+		return
+	}
+	var changed storedSettingChanges
+	changed.add("retention_days", strconv.FormatInt(stored.RetentionDays, 10), state.RetentionDays.String())
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the state snapshot retention of cluster "+clusterID, changed) {
+		return
+	}
 	if retention.write(ctx, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}
@@ -484,10 +562,10 @@ func (zone *clusterDNSZoneResource) Create(ctx context.Context, request resource
 		response.Diagnostics.AddError("Unable to read the cluster's DNS zone", clusterSettingsErrorText(readError, clusterID))
 		return
 	}
-	if existing.State != "none" && existing.FQDN != "" {
+	if existing.State != "none" {
 		response.Diagnostics.AddError("Cluster already has a DNS zone",
-			fmt.Sprintf("Cluster %s already has the DNS zone %s. Import it (terraform import <address> %s) so destroy does not hand back a "+
-				"zone Terraform did not create without that showing in the plan.", clusterID, existing.FQDN, clusterID))
+			fmt.Sprintf("Cluster %s already has a DNS zone (state %s, %q). Import it (terraform import <address> %s) so destroy does not "+
+				"hand back a zone Terraform did not create without that showing in the plan.", clusterID, existing.State, existing.FQDN, clusterID))
 		return
 	}
 	enabled, enableError := apiClient.EnableClusterGeneratedDNSZone(ctx, clusterID)
@@ -786,6 +864,23 @@ func (components *clusterK3sDisabledComponentsResource) Update(ctx context.Conte
 		return
 	}
 	plan.ClusterKind = state.ClusterKind
+	if plan.Components.Equal(state.Components) {
+		plan.ID = state.ID
+		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+		return
+	}
+	clusterID := plan.ClusterID.ValueString()
+	stored, readError := apiClient.GetK3sDisabledComponents(ctx, state.ClusterKind.ValueString(), clusterID)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the disabled k3s components", clusterSettingsErrorText(readError, clusterID))
+		return
+	}
+	inState := organisationNonNilStrings(organisationStringsFromSet(ctx, state.Components, &response.Diagnostics))
+	var changed storedSettingChanges
+	changed.add("components", listSetting(organisationNonNilStrings(stored)), listSetting(inState))
+	if response.Diagnostics.HasError() || refuseUpdateOverChangedSettings(&response.Diagnostics, "the disabled k3s components of cluster "+clusterID, changed) {
+		return
+	}
 	if components.write(ctx, apiClient, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}

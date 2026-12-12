@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 )
 
 // ProvisionedClusterLanes are the cluster kinds Ankra provisions, whose
@@ -222,6 +223,26 @@ func (client *Client) SetK3sDisabledComponents(ctx context.Context, lane, cluste
 
 type upcloudLoadBalancerPlan struct {
 	LoadBalancerPlan *string `json:"load_balancer_plan"`
+	LoadBalancers    []struct {
+		Plan    string `json:"plan"`
+		Ingress bool   `json:"ingress"`
+	} `json:"load_balancers"`
+}
+
+// GetUpcloudObservedIngressPlans reads the plans of the cluster's ingress
+// load balancers as UpCloud reports them, for a cluster with no plan recorded.
+func (client *Client) GetUpcloudObservedIngressPlans(ctx context.Context, clusterID string) ([]string, error) {
+	var view upcloudLoadBalancerPlan
+	if requestError := client.doRequest(ctx, http.MethodGet, clusterLanePath(LaneUpCloud, clusterID, "/load-balancer-plan"), nil, &view); requestError != nil {
+		return nil, requestError
+	}
+	var plans []string
+	for _, loadBalancer := range view.LoadBalancers {
+		if loadBalancer.Ingress && !slices.Contains(plans, loadBalancer.Plan) {
+			plans = append(plans, loadBalancer.Plan)
+		}
+	}
+	return plans, nil
 }
 
 // GetUpcloudLoadBalancerPlan reads the plan recorded for an UpCloud
