@@ -129,7 +129,7 @@ func (autonomy *applicationAutonomyResource) Create(ctx context.Context, request
 	}
 	importCommand := "terraform import <address> " + applicationID
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a \"who runs it\" layer or settings for application "+applicationID,
-		importCommand, changes, false) {
+		importCommand, changes) {
 		return
 	}
 	isWritten, isAdopted := autonomyLayerAdoptOrWrite(ctx, store, applicationAutonomyParts(&plan), stored, response.Private, &response.Diagnostics)

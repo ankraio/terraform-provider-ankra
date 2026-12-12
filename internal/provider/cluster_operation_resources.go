@@ -136,7 +136,7 @@ func (environment *clusterEnvironmentResource) Create(ctx context.Context, reque
 		changes.add("criticality", quotedSetting(&criticality), knownStringSetting(plan.Criticality))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "an environment for cluster "+clusterID, "terraform import <address> "+clusterID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if cluster.Environment != nil {
@@ -347,7 +347,7 @@ func (retention *clusterStateSnapshotRetentionResource) Create(ctx context.Conte
 		changes.add("retention_days", strconv.FormatInt(stored.RetentionDays, 10), strconv.FormatInt(configured, 10))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a state snapshot retention window for cluster "+clusterID,
-		"terraform import <address> "+clusterID, changes, false) {
+		"terraform import <address> "+clusterID, changes) {
 		return
 	}
 	if isLengtheningDefault {
@@ -761,7 +761,7 @@ func (components *clusterK3sDisabledComponentsResource) Create(ctx context.Conte
 		changes.add("components", listSetting(stored), listSetting(configured))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "disabled k3s components for cluster "+clusterID, "terraform import <address> "+clusterID,
-		changes, false) {
+		changes) {
 		return
 	}
 	if len(stored) > 0 {

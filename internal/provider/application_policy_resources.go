@@ -117,7 +117,7 @@ func (backup *applicationDatabaseBackupResource) Create(ctx context.Context, req
 	var changes storedSettingChanges
 	changes.add("enabled", boolSetting(stored.Enabled), boolSetting(plan.Enabled.ValueBool()))
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a database backup default for application "+applicationID,
-		"terraform import <address> "+applicationID, changes, false) {
+		"terraform import <address> "+applicationID, changes) {
 		return
 	}
 	plan.ID = plan.ApplicationID
@@ -253,7 +253,7 @@ func (policy *applicationProvenancePolicyResource) Create(ctx context.Context, r
 		changes.add("mode", quotedSetting(stored.ApplicationMode), knownStringSetting(plan.Mode))
 	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a provenance mode for application "+applicationID,
-		"terraform import <address> "+applicationID, changes, false) {
+		"terraform import <address> "+applicationID, changes) {
 		return
 	}
 	if stored.ApplicationMode != nil {
@@ -404,8 +404,8 @@ func (profiles *pipelineWorkspaceProfilesResource) Create(ctx context.Context, r
 	if isStored && !sameJSON(stored, []byte(plan.ProfilesJSON.ValueString())) {
 		changes.add("profiles_json", "stored", "configured")
 	}
-	if refuseCreateOverStoredSettings(&response.Diagnostics, "workspace profiles for pipeline repository "+repositoryID,
-		"terraform import <address> "+repositoryID, changes, true) {
+	if refuseCreateOverSensitiveStoredSettings(&response.Diagnostics, "workspace profiles for pipeline repository "+repositoryID,
+		"terraform import <address> "+repositoryID, changes) {
 		return
 	}
 	if isStored {

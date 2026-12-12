@@ -193,7 +193,7 @@ func TestRefuseCreateOverStoredSettingsHidesSensitiveValues(t *testing.T) {
 	var changes storedSettingChanges
 	changes.add("profiles_json", "stored-secret", "configured-secret")
 	var diagnostics diag.Diagnostics
-	if !refuseCreateOverStoredSettings(&diagnostics, "workspace profiles", "terraform import <address> r", changes, true) {
+	if !refuseCreateOverSensitiveStoredSettings(&diagnostics, "workspace profiles", "terraform import <address> r", changes) {
 		t.Fatal("a change must be refused")
 	}
 	detail := diagnostics.Errors()[0].Detail()
@@ -202,7 +202,7 @@ func TestRefuseCreateOverStoredSettingsHidesSensitiveValues(t *testing.T) {
 	}
 	var none storedSettingChanges
 	none.add("enabled", "true", "true")
-	if refuseCreateOverStoredSettings(&diagnostics, "a default", "terraform import <address> a", none, false) || len(none) != 0 {
+	if refuseCreateOverStoredSettings(&diagnostics, "a default", "terraform import <address> a", none) || len(none) != 0 {
 		t.Errorf("matching settings must not be refused: %v", none)
 	}
 }

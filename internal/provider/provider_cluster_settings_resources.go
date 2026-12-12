@@ -187,7 +187,7 @@ func (settings *upcloudClusterSettingsResource) write(ctx context.Context, plan,
 				changes.add("load_balancer_plan", quotedSetting(storedPlan), knownStringSetting(plan.LoadBalancerPlan))
 			}
 			if refuseCreateOverStoredSettings(diagnostics, "a load balancer plan for cluster "+clusterID, "terraform import <address> "+clusterID,
-				changes, false) {
+				changes) {
 				return false
 			}
 			if storedPlan != nil {

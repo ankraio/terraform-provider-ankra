@@ -203,7 +203,7 @@ func (environment *applicationEnvironmentResource) write(ctx context.Context, pl
 		}
 		importCommand := "terraform import <address> " + applicationID + "/" + environmentID
 		if refuseCreateOverStoredSettings(diagnostics, "a \"who runs it\" layer or operating expectations for environment "+environmentID,
-			importCommand, changes, false) {
+			importCommand, changes) {
 			return false
 		}
 		isWritten, isAdopted := autonomyLayerAdoptOrWrite(ctx, store, applicationEnvironmentParts(plan), stored, private, diagnostics)
