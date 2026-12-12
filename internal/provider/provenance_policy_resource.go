@@ -101,8 +101,31 @@ func (policy *provenancePolicyResource) Create(ctx context.Context, request reso
 }
 
 func (policy *provenancePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan provenancePolicyModel
+	apiClient := policy.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
+	var plan, state provenancePolicyModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	if plan.Mode.Equal(state.Mode) {
+		plan.ID = state.ID
+		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+		return
+	}
+	stored, readError := apiClient.GetOrganisationProvenancePolicy(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the provenance policy", readError.Error())
+		return
+	}
+	var changed storedSettingChanges
+	changed.add("mode", quotedSetting(stored.Mode), knownStringSetting(state.Mode))
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the organisation's default provenance mode", changed) {
+		return
+	}
 	if policy.write(ctx, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}

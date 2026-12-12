@@ -120,8 +120,39 @@ func (channels *aiTicketProjectChannelsResource) Create(ctx context.Context, req
 }
 
 func (channels *aiTicketProjectChannelsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan aiTicketProjectChannelsModel
+	apiClient := channels.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
+	}
+	var plan, state aiTicketProjectChannelsModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	if plan.SlackChannelID.Equal(state.SlackChannelID) && plan.TeamsConversationID.Equal(state.TeamsConversationID) {
+		plan.ID = state.ID
+		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+		return
+	}
+	projectID := plan.ProjectID.ValueString()
+	projects, listError := apiClient.ListAITicketProjectChannels(ctx)
+	if listError != nil {
+		response.Diagnostics.AddError("Unable to read the project ticket channels", listError.Error())
+		return
+	}
+	var storedSlack, storedTeams *string
+	for _, project := range projects {
+		if project.ProjectID == projectID {
+			storedSlack, storedTeams = project.SlackChannelID, project.TeamsConversationID
+		}
+	}
+	var changed storedSettingChanges
+	changed.add("slack_channel_id", quotedSetting(storedSlack), knownStringSetting(state.SlackChannelID))
+	changed.add("teams_conversation_id", quotedSetting(storedTeams), knownStringSetting(state.TeamsConversationID))
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "ticket channels for project "+projectID, changed) {
+		return
+	}
 	if channels.write(ctx, &plan, &response.Diagnostics) {
 		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	}

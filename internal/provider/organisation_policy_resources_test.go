@@ -23,6 +23,7 @@ type organisationPolicyFake struct {
 	pipelinePuts   []map[string]any
 	provenanceMode any
 	denied         bool
+	provenancePuts int
 }
 
 func newOrganisationPolicyFake(t *testing.T) *organisationPolicyFake {
@@ -31,7 +32,7 @@ func newOrganisationPolicyFake(t *testing.T) *organisationPolicyFake {
 		"allowed_credentials": []string{}, "allowed_node_selectors": map[string]any{}, "allowed_tolerations": []any{},
 		"allowed_runtime_classes": []string{}, "max_cpu": "4", "max_memory": "8Gi", "max_cache_size": "20Gi", "max_gpu": 0,
 		"max_agent_tool_calls_per_run": 200, "webhook_allowed_hosts": []string{}, "external_providers": []string{},
-		"updated_by": "", "updated_at": nil,
+		"updated_by": "", "updated_at": "2026-12-01T00:00:00Z",
 	}}
 	fake.handle("GET /api/v1/org/pipeline-policy", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, writer, http.StatusOK, fake.pipelinePolicy)
@@ -52,6 +53,7 @@ func newOrganisationPolicyFake(t *testing.T) *organisationPolicyFake {
 			fake.pipelinePolicy[key] = value
 		}
 		fake.pipelinePolicy["updated_by"] = "terraform"
+		fake.pipelinePolicy["updated_at"] = "2026-12-12T00:00:00Z"
 		writeJSON(t, writer, http.StatusOK, fake.pipelinePolicy)
 	})
 	fake.handle("GET /api/v1/org/provenance/policy", func(writer http.ResponseWriter, _ *http.Request) {
@@ -65,6 +67,7 @@ func newOrganisationPolicyFake(t *testing.T) *organisationPolicyFake {
 		var body map[string]any
 		decodeJSON(t, request, &body)
 		fake.provenanceMode = body["mode"]
+		fake.provenancePuts++
 		writeJSON(t, writer, http.StatusOK, map[string]any{"mode": fake.provenanceMode})
 	})
 	return fake

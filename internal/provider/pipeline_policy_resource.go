@@ -13,7 +13,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"ankra.io/terraform-provider-ankra/internal/client"
@@ -91,7 +90,10 @@ func (policy *pipelinePolicyResource) Schema(_ context.Context, _ resource.Schem
 			"reports it. A value the platform refuses is reported against the setting that produced it. The authority request inbox " +
 			"stays a human decision and is not managed here. Managing the policy needs `pipelines.manage`, the read included. " +
 			"Destroy leaves the policy as it is. " +
-			"Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as `stored -> configured`: import it first.",
+			"Creating the resource writes the configured settings when the organisation never saved any; otherwise it adopts " +
+			"what is stored when the configuration matches it and writes nothing, and a configured setting that differs from a " +
+			"stored one is refused, listing it as `stored -> configured`: import it first. An update writes only the settings " +
+			"that changed, and is refused when one of them changed on the platform since the last refresh.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Always `pipeline_policy`.",
@@ -159,13 +161,16 @@ func (policy *pipelinePolicyResource) Create(ctx context.Context, request resour
 	var storedModel pipelinePolicyModel
 	pipelinePolicyApply(&storedModel, stored)
 	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
+	if stored.UpdatedAt == nil {
+		changes, isWriteNeeded = nil, true
+	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "a pipeline policy for this organisation", "terraform import <address> "+pipelinePolicyID,
 		changes) {
 		return
 	}
 	if !isWriteNeeded {
 		plan = storedModel
-	} else if !policy.write(ctx, &plan, request.Config, &response.Diagnostics) {
+	} else if !policy.write(ctx, &plan, configured, &response.Diagnostics) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
@@ -173,20 +178,40 @@ func (policy *pipelinePolicyResource) Create(ctx context.Context, request resour
 }
 
 func (policy *pipelinePolicyResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan pipelinePolicyModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if policy.write(ctx, &plan, request.Config, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	apiClient := policy.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, state, changed pipelinePolicyModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	names := changedModelAttributes(&plan, &state, &changed)
+	stored, readError := apiClient.GetPipelinePolicy(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the pipeline policy", readError.Error())
+		return
+	}
+	var storedModel pipelinePolicyModel
+	pipelinePolicyApply(&storedModel, stored)
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the organisation's pipeline policy", storedChangesSinceRefresh(names, &storedModel, &state)) {
+		return
+	}
+	if len(names) == 0 {
+		plan = state
+	} else if !policy.write(ctx, &plan, changed, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
-func (policy *pipelinePolicyResource) write(ctx context.Context, plan *pipelinePolicyModel, config tfsdk.Config, diagnostics *diag.Diagnostics) bool {
+func (policy *pipelinePolicyResource) write(ctx context.Context, plan *pipelinePolicyModel, configured pipelinePolicyModel, diagnostics *diag.Diagnostics) bool {
 	apiClient := policy.requireOrganisationClient(diagnostics)
 	if apiClient == nil || diagnostics.HasError() {
 		return false
 	}
-	var configured pipelinePolicyModel
-	diagnostics.Append(config.Get(ctx, &configured)...)
 	update := client.PipelinePolicyUpdate{}
 	aiTicketPutSet(ctx, update, "allowed_network_tiers", configured.AllowedNetworkTiers, diagnostics)
 	aiTicketPutSet(ctx, update, "allowed_credentials", configured.AllowedCredentials, diagnostics)

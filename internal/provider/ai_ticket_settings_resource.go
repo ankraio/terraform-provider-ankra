@@ -13,7 +13,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"ankra.io/terraform-provider-ankra/internal/client"
@@ -93,7 +92,10 @@ func (settings *aiTicketSettingsResource) Schema(_ context.Context, _ resource.S
 			"channel notification policy. There is one per organisation. Only the attributes set in configuration are written; an " +
 			"unset attribute keeps the stored value (or the default) and reports it. Changing the settings needs an organisation " +
 			"admin. Destroy leaves the settings as they are. " +
-			"Creating the resource adopts what the organisation stores when the configuration matches it and writes nothing; a configured setting that differs from a stored one is refused, listing it as `stored -> configured`: import it first.",
+			"Creating the resource writes the configured settings when the organisation never saved any; otherwise it adopts " +
+			"what is stored when the configuration matches it and writes nothing, and a configured setting that differs from a " +
+			"stored one is refused, listing it as `stored -> configured`: import it first. An update writes only the settings " +
+			"that changed, and is refused when one of them changed on the platform since the last refresh.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Always `ai_ticket_settings`.",
@@ -137,13 +139,16 @@ func (settings *aiTicketSettingsResource) Create(ctx context.Context, request re
 	var storedModel aiTicketSettingsModel
 	aiTicketSettingsApply(&storedModel, stored)
 	changes, isWriteNeeded := configuredModelChanges(&configured, &storedModel)
+	if stored.UpdatedAt == nil {
+		changes, isWriteNeeded = nil, true
+	}
 	if refuseCreateOverStoredSettings(&response.Diagnostics, "AI ticket desk settings for this organisation", "terraform import <address> "+aiTicketSettingsID,
 		changes) {
 		return
 	}
 	if !isWriteNeeded {
 		plan = storedModel
-	} else if !settings.write(ctx, &plan, request.Config, &response.Diagnostics) {
+	} else if !settings.write(ctx, &plan, configured, &response.Diagnostics) {
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
@@ -151,20 +156,40 @@ func (settings *aiTicketSettingsResource) Create(ctx context.Context, request re
 }
 
 func (settings *aiTicketSettingsResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
-	var plan aiTicketSettingsModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
-	if settings.write(ctx, &plan, request.Config, &response.Diagnostics) {
-		response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
+	apiClient := settings.requireOrganisationClient(&response.Diagnostics)
+	if apiClient == nil {
+		return
 	}
+	var plan, state, changed aiTicketSettingsModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	names := changedModelAttributes(&plan, &state, &changed)
+	stored, readError := apiClient.GetAITicketDeskSettings(ctx)
+	if readError != nil {
+		response.Diagnostics.AddError("Unable to read the AI ticket settings", readError.Error())
+		return
+	}
+	var storedModel aiTicketSettingsModel
+	aiTicketSettingsApply(&storedModel, stored)
+	if refuseUpdateOverChangedSettings(&response.Diagnostics, "the organisation's AI ticket desk settings", storedChangesSinceRefresh(names, &storedModel, &state)) {
+		return
+	}
+	if len(names) == 0 {
+		plan = state
+	} else if !settings.write(ctx, &plan, changed, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
-func (settings *aiTicketSettingsResource) write(ctx context.Context, plan *aiTicketSettingsModel, config tfsdk.Config, diagnostics *diag.Diagnostics) bool {
+func (settings *aiTicketSettingsResource) write(ctx context.Context, plan *aiTicketSettingsModel, configured aiTicketSettingsModel, diagnostics *diag.Diagnostics) bool {
 	apiClient := settings.requireOrganisationClient(diagnostics)
 	if apiClient == nil || diagnostics.HasError() {
 		return false
 	}
-	var configured aiTicketSettingsModel
-	diagnostics.Append(config.Get(ctx, &configured)...)
 	update := client.AITicketDeskSettingsUpdate{}
 	aiTicketPutString(update, "slack_channel_id", configured.SlackChannelID)
 	aiTicketPutString(update, "teams_conversation_id", configured.TeamsConversationID)
