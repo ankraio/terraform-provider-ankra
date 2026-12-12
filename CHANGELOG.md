@@ -1,5 +1,9 @@
 ## 0.7.0 (Unreleased)
 
+FEATURES:
+
+* **New Data Source:** `ankra_registry_images` - the images of one repository on the Ankra registry (`ankra registry images`), newest push first: `tags`, `digest`, `size_bytes` (what a pull downloads), `pushed_at`, `pulled_at` and `scan`. `scan` is null when the registry holds no scan of the image, and its counts are null unless the scan reported them, so a zero always means nothing was found. Every image is read unless `max_images` is set, and `has_more` says when the list stopped there. A repository the project does not hold, or a project the registry cannot show, is an error and never an empty list. Needs an Ankra platform with ankraio/cluster#7598 and ankraio/cluster#7710.
+
 ENHANCEMENTS:
 
 * every self-managed cluster resource (`ankra_hetzner_cluster`, `ankra_digitalocean_cluster`, `ankra_ovh_cluster`, `ankra_scaleway_cluster`, `ankra_upcloud_cluster`, `ankra_aws_cluster`, `ankra_proxmox_cluster`, `ankra_morpheus_cluster`, `ankra_ankracloud_cluster`): new optional `kubernetes_update_channel` (`stable`, `fast` or `candidate`), the Kubernetes update channel that decides which version the platform recommends for the cluster, and computed `kubernetes_recommended_version`, the version it recommends now. The channel changes in place and starts no upgrade. Unset, Terraform leaves the channel alone and calls nothing, and removing it keeps the platform's channel. A channel changed outside Terraform shows as drift. Update channels are behind the organisation flag `kubernetes_update_channels`: while it is off the platform answers 404, a create keeps the new cluster with a warning and plans the channel again, an update that sets it fails, and a refresh keeps the recorded channel. Needs an Ankra platform with ankraio/cluster#7654.
