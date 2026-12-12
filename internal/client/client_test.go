@@ -205,6 +205,47 @@ func TestGetClusterByIDMissingReturnsNil(t *testing.T) {
 	}
 }
 
+// TestDeletedClusterReadsAsGone pins the platform's listing: filtered by
+// cluster_id it still returns a deleted cluster, soft-deleted with
+// deleted_at and state "stopped", and nothing purges the row. Read as a
+// cluster, a destroy waited out its whole timeout for a cluster that was
+// already deleted (ankra-qqrhgm).
+func TestDeletedClusterReadsAsGone(t *testing.T) {
+	deleted := `{"id":"cluster-9","name":"prod","kind":"transip","state":"stopped","deleted_at":"2026-12-06T05:13:12.521969Z"}`
+	live := clusterRow("cluster-8", "staging")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(clusterListBody(1, 1, 2, deleted, live)))
+	}))
+	defer server.Close()
+
+	apiClient := NewClient(server.URL, "token", "test-agent")
+	byID, err := apiClient.GetClusterByID(context.Background(), "cluster-9")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if byID != nil {
+		t.Errorf("a deleted cluster reads as %+v by id, want gone", byID)
+	}
+	byName, err := apiClient.GetClusterByName(context.Background(), "prod")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if byName != nil {
+		t.Errorf("a deleted cluster reads as %+v by name, want gone", byName)
+	}
+	all, err := apiClient.ListClusters(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(all) != 1 || all[0].ID != "cluster-8" {
+		t.Errorf("listing = %+v, want only the live cluster-8", all)
+	}
+	stillThere, err := apiClient.GetClusterByID(context.Background(), "cluster-8")
+	if err != nil || stillThere == nil || stillThere.IsDeleted() {
+		t.Errorf("a live cluster reads as %+v (%v), want it found", stillThere, err)
+	}
+}
+
 func TestGetClusterByNameFiltersServerSide(t *testing.T) {
 	var receivedQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

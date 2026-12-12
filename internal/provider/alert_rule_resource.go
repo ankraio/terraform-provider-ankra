@@ -139,7 +139,7 @@ func (ruleResource *alertRuleResource) Schema(_ context.Context, _ resource.Sche
 							Optional:            true,
 						},
 						"resource_type": schema.StringAttribute{
-							MarkdownDescription: "Kind of resource the rule evaluates, such as `cluster`, `node`, `pod` or `addon`.",
+							MarkdownDescription: "What the rule watches: `cluster` (a cluster's connection, GitOps sync, metrics and CVEs) or `cluster_resource` (the add-ons, manifests, Stacks and GitOps repositories on its clusters, named in `cluster_resource_types`).",
 							Required:            true,
 						},
 						"resource_id": schema.StringAttribute{
@@ -161,7 +161,7 @@ func (ruleResource *alertRuleResource) Schema(_ context.Context, _ resource.Sche
 							ElementType:         types.StringType,
 						},
 						"cluster_resource_types": schema.SetAttribute{
-							MarkdownDescription: "Kubernetes resource kinds a cluster-wide rule evaluates.",
+							MarkdownDescription: "The resource kinds a `cluster_resource` rule watches: `addon`, `manifest`, `stack`, `github_repository`, `bitbucket_cloud_repository` or `bitbucket_dc_repository`.",
 							Optional:            true,
 							ElementType:         types.StringType,
 						},
@@ -195,19 +195,19 @@ func (ruleResource *alertRuleResource) Schema(_ context.Context, _ resource.Sche
 							NestedObject: schema.NestedAttributeObject{
 								Attributes: map[string]schema.Attribute{
 									"condition_type": schema.StringAttribute{
-										MarkdownDescription: "What the condition reads, such as `status` or a metric.",
+										MarkdownDescription: "What the condition reads. A `cluster` rule takes `cluster_state`, `gitops_sync`, `metric_threshold`, `metric_absence` or `security_findings`; a `cluster_resource` rule takes `resource_state` or `job_status`. The platform refuses a condition its evaluator cannot read and says why.",
 										Required:            true,
 									},
 									"condition_operator": schema.StringAttribute{
-										MarkdownDescription: "How the value is compared, such as `equals` or `greater_than`.",
+										MarkdownDescription: "How the value is compared: `eq` or `neq` for a state; `gt`, `gte`, `lt`, `lte`, `eq` or `neq` for a number.",
 										Required:            true,
 									},
 									"condition_value": schema.StringAttribute{
-										MarkdownDescription: "The value compared against, such as `DiskPressure`.",
+										MarkdownDescription: "For a state condition, the state compared against, such as `offline`, `failing`, `down` or `failed`. For `metric_threshold`, the metric key, such as `nodes_not_ready` or `cpu_utilisation_pct`; for `security_findings`, the finding count, such as `critical` or `kev`; for `metric_absence`, `platform_metrics`.",
 										Required:            true,
 									},
 									"threshold_value": schema.Float64Attribute{
-										MarkdownDescription: "Numeric threshold of a metric condition.",
+										MarkdownDescription: "The number the reading is compared with. Required for `metric_threshold`, `metric_absence` and `security_findings`, where `condition_value` names what is read; unused by a state condition.",
 										Optional:            true,
 									},
 									"logical_operator": schema.StringAttribute{

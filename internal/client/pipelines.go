@@ -287,18 +287,27 @@ func (client *Client) DeletePipelineSchedule(ctx context.Context, selector Pipel
 	return client.doRequest(ctx, http.MethodDelete, base+"/pipeline/schedules/"+url.PathEscape(scheduleID), nil, nil)
 }
 
-// PipelineMergeTrainSettings is a repository's merge train switch and how
-// many pull requests it tests at once.
+// PipelineMergeTrainSettings is a repository's merge train switch, how many
+// pull requests it tests at once, its auto-admit mode and criterion, and its
+// opt-ins. TrustedHeadRun is nil from a platform that does not offer it yet.
 type PipelineMergeTrainSettings struct {
-	Enabled bool  `json:"enabled"`
-	MaxCars int64 `json:"max_cars"`
+	Enabled                bool   `json:"enabled"`
+	MaxCars                int64  `json:"max_cars"`
+	AutoAdmit              string `json:"auto_admit"`
+	AutoAdmitCriterion     string `json:"auto_admit_criterion"`
+	InfrastructureRecovery bool   `json:"infrastructure_recovery"`
+	TrustedHeadRun         *bool  `json:"trusted_head_run"`
 }
 
-// PipelineMergeTrainSettingsUpdate is the settings body; a nil MaxCars keeps
-// the stored value.
+// PipelineMergeTrainSettingsUpdate is the settings body; every nil field
+// keeps the stored value.
 type PipelineMergeTrainSettingsUpdate struct {
-	Enabled bool   `json:"enabled"`
-	MaxCars *int64 `json:"max_cars,omitempty"`
+	Enabled                bool    `json:"enabled"`
+	MaxCars                *int64  `json:"max_cars,omitempty"`
+	AutoAdmit              *string `json:"auto_admit,omitempty"`
+	AutoAdmitCriterion     *string `json:"auto_admit_criterion,omitempty"`
+	InfrastructureRecovery *bool   `json:"infrastructure_recovery,omitempty"`
+	TrustedHeadRun         *bool   `json:"trusted_head_run,omitempty"`
 }
 
 type pipelineMergeTrain struct {

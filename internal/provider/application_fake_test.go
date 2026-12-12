@@ -52,6 +52,10 @@ type applicationFake struct {
 	schedules         map[string]map[string]map[string]any
 	trains            map[string]map[string]any
 	bodies            map[string][]map[string]json.RawMessage
+	// trustedHeadRunUnsupported makes the merge train settings answer
+	// without trusted_head_run and ignore it, as a platform that predates it
+	// does.
+	trustedHeadRunUnsupported bool
 	// deployRefusals is how many more deploys answer the platform's 409 for
 	// an application whose setup pull request is not merged yet.
 	deployRefusals int
@@ -970,6 +974,15 @@ func (fake *applicationFake) registerScopedPipelineRoutes(prefix string) {
 			_ = json.Unmarshal(raw, &maxCars)
 			settings["max_cars"] = maxCars
 		}
+		for _, field := range []string{"auto_admit", "auto_admit_criterion", "infrastructure_recovery", "trusted_head_run"} {
+			raw, present := body[field]
+			if !present || (field == "trusted_head_run" && fake.trustedHeadRunUnsupported) {
+				continue
+			}
+			var value any
+			_ = json.Unmarshal(raw, &value)
+			settings[field] = value
+		}
 		fake.trains[repositoryID] = settings
 		writeJSON(t, writer, http.StatusOK, settings)
 	})
@@ -979,7 +992,13 @@ func (fake *applicationFake) trainSettings(repositoryID string) map[string]any {
 	if settings, exists := fake.trains[repositoryID]; exists {
 		return settings
 	}
-	return map[string]any{"enabled": false, "max_cars": float64(1)}
+	settings := map[string]any{"enabled": false, "max_cars": float64(1), "auto_admit": "off", "auto_admit_by": nil,
+		"auto_admit_since": nil, "auto_admit_criterion": "green", "auto_admit_protected_paths": []any{},
+		"auto_admit_protected_paths_is_default": true, "infrastructure_recovery": false}
+	if !fake.trustedHeadRunUnsupported {
+		settings["trusted_head_run"] = false
+	}
+	return settings
 }
 
 // applicationFakeProjectHeader is the header the client scopes requests to a

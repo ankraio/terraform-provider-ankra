@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -11,6 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -23,19 +30,35 @@ const (
 )
 
 // bastionFakeCluster is one cluster and the allowlist its bastion holds:
-// nil is never configured, an empty slice is cleared.
+// nil is never configured, an empty slice is cleared. sshRestricted is the
+// restriction stored beside it; a list with entries restricts on its own.
 type bastionFakeCluster struct {
-	kind       string
-	project    string
-	allowedIPs []string
-	hasBastion bool
+	kind          string
+	project       string
+	allowedIPs    []string
+	sshRestricted bool
+	hasBastion    bool
+}
+
+// restricted is the posture the platform reports for the bastion.
+func (cluster *bastionFakeCluster) restricted() bool {
+	return cluster.sshRestricted || len(cluster.allowedIPs) > 0
 }
 
 type bastionFake struct {
 	*routeFake
 	clusters map[string]*bastionFakeCluster
-	// writes records every list the provider stored.
-	writes [][]string
+	// writes records every list the provider stored; restrictions is the
+	// bastion_ssh_restricted member of each of those writes, nil when the
+	// provider sent none.
+	writes       [][]string
+	restrictions []*bool
+	// restrictionMissing answers as a platform from before
+	// bastion_ssh_restricted does: a write ignores the member and neither
+	// answer carries it. restrictionDroppedOnWrite does so on the write
+	// alone, while the read reports the posture.
+	restrictionMissing        bool
+	restrictionDroppedOnWrite bool
 	// readMissing answers the read 405, as a platform from before
 	// 2026-10-18 does: only the PUT is mounted there.
 	readMissing bool
@@ -105,10 +128,14 @@ func newBastionFake(t *testing.T) *bastionFake {
 		if listed == nil {
 			listed = []string{}
 		}
-		writeJSON(t, writer, http.StatusOK, map[string]any{
+		answer := map[string]any{
 			"node_id": "bastion-1", "kind": cluster.kind + "_bastion", "name": "bastion",
 			"bastion_allowed_ips": listed, "configured": cluster.allowedIPs != nil,
-		})
+		}
+		if !fake.restrictionMissing {
+			answer["bastion_ssh_restricted"] = cluster.restricted()
+		}
+		writeJSON(t, writer, http.StatusOK, answer)
 	})
 	fake.handle("PUT /api/v1/clusters/{lane}/{id}/bastion/allowed-ips", func(writer http.ResponseWriter, request *http.Request) {
 		cluster := lookup(writer, request)
@@ -116,25 +143,44 @@ func newBastionFake(t *testing.T) *bastionFake {
 			return
 		}
 		var body struct {
-			BastionAllowedIPs []string `json:"bastion_allowed_ips"`
+			BastionAllowedIPs    []string `json:"bastion_allowed_ips"`
+			BastionSSHRestricted *bool    `json:"bastion_ssh_restricted"`
 		}
 		decodeJSON(t, request, &body)
 		if body.BastionAllowedIPs == nil {
 			writeJSON(t, writer, http.StatusUnprocessableEntity, map[string]any{"detail": "bastion_allowed_ips is required"})
 			return
 		}
+		honoursRestriction := !fake.restrictionMissing && !fake.restrictionDroppedOnWrite
+		if honoursRestriction && body.BastionSSHRestricted != nil && !*body.BastionSSHRestricted && len(body.BastionAllowedIPs) > 0 {
+			writeJSON(t, writer, http.StatusUnprocessableEntity, map[string]any{
+				"detail": "bastion_ssh_restricted is false but bastion_allowed_ips lists sources; " +
+					"a bastion with an allowlist is restricted, so send an empty bastion_allowed_ips to open it",
+			})
+			return
+		}
+		sshRestricted := honoursRestriction && body.BastionSSHRestricted != nil && *body.BastionSSHRestricted
+		isStored := cluster.allowedIPs != nil || cluster.sshRestricted
+		isUnchanged := isStored && cluster.restricted() == (sshRestricted || len(body.BastionAllowedIPs) > 0) &&
+			slices.Equal(cluster.allowedIPs, body.BastionAllowedIPs)
 		var operationID any
-		if cluster.allowedIPs == nil || !slices.Equal(cluster.allowedIPs, body.BastionAllowedIPs) {
+		if !isUnchanged {
 			identifier := fmt.Sprintf("operation-%d", len(fake.writes)+1)
 			fake.pendingReads[identifier] = fake.runningReads
 			operationID = identifier
 		}
 		cluster.allowedIPs = append([]string{}, body.BastionAllowedIPs...)
+		cluster.sshRestricted = sshRestricted
 		fake.writes = append(fake.writes, cluster.allowedIPs)
-		writeJSON(t, writer, http.StatusOK, map[string]any{
+		fake.restrictions = append(fake.restrictions, body.BastionSSHRestricted)
+		answer := map[string]any{
 			"node_id": "bastion-1", "kind": cluster.kind + "_bastion", "name": "bastion",
 			"bastion_allowed_ips": cluster.allowedIPs, "operation_id": operationID,
-		})
+		}
+		if honoursRestriction {
+			answer["bastion_ssh_restricted"] = cluster.restricted()
+		}
+		writeJSON(t, writer, http.StatusOK, answer)
 	})
 	fake.handle("GET /api/v1/org/executions/{id}", func(writer http.ResponseWriter, request *http.Request) {
 		identifier := request.PathValue("id")
@@ -174,6 +220,46 @@ resource "ankra_cluster_bastion_allowed_ips" "main" {
   cidrs      = [%s]
 }
 `, clusterID, cidrs)
+}
+
+// bastionFakeRestrictedConfiguration is bastionFakeConfiguration with
+// ssh_restricted set, on the Hetzner cluster.
+func bastionFakeRestrictedConfiguration(fake *bastionFake, cidrs string, sshRestricted bool) string {
+	return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_cluster_bastion_allowed_ips" "main" {
+  cluster_id     = %q
+  cidrs          = [%s]
+  ssh_restricted = %t
+}
+`, bastionFakeClusterID, cidrs, sshRestricted)
+}
+
+// bastionFakeExpectPosture checks the list and the restriction the bastion
+// holds, and the bastion_ssh_restricted member of the provider's last write:
+// "true", "false", or "" when it sent none.
+func bastionFakeExpectPosture(fake *bastionFake, isRestricted bool, lastMember string, expected ...string) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		cluster := fake.clusters[bastionFakeClusterID]
+		sorted := append([]string{}, cluster.allowedIPs...)
+		slices.Sort(sorted)
+		if cluster.allowedIPs == nil || !slices.Equal(sorted, append([]string{}, expected...)) {
+			return fmt.Errorf("the bastion holds %v, want %v", cluster.allowedIPs, expected)
+		}
+		if cluster.restricted() != isRestricted {
+			return fmt.Errorf("the bastion is restricted: %t, want %t", cluster.restricted(), isRestricted)
+		}
+		if len(fake.restrictions) == 0 {
+			return fmt.Errorf("the provider wrote nothing")
+		}
+		sent := ""
+		if member := fake.restrictions[len(fake.restrictions)-1]; member != nil {
+			sent = fmt.Sprint(*member)
+		}
+		if sent != lastMember {
+			return fmt.Errorf("the last write sent bastion_ssh_restricted %q, want %q", sent, lastMember)
+		}
+		return nil
+	}
 }
 
 func bastionFakeExpect(fake *bastionFake, expected ...string) resource.TestCheckFunc {
@@ -252,6 +338,257 @@ func TestAccClusterBastionAllowedIPsLifecycle(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccClusterBastionAllowedIPsRestrictedWithoutSources pins the posture
+// with no address of the customer's own: an empty list with ssh_restricted
+// restricts the bastion, a bastion opened outside Terraform is drift,
+// import reads the posture back, dropping the list keeps the restriction,
+// and destroy opens the bastion.
+func TestAccClusterBastionAllowedIPsRestrictedWithoutSources(t *testing.T) {
+	fake := newBastionFake(t)
+	const address = "ankra_cluster_bastion_allowed_ips.main"
+	expectUpdate := resource.ConfigPlanChecks{
+		PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)},
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: func(_ *terraform.State) error {
+			cluster := fake.clusters[bastionFakeClusterID]
+			if cluster.allowedIPs == nil || len(cluster.allowedIPs) != 0 || cluster.restricted() {
+				return fmt.Errorf("destroy left the bastion holding %v, restricted %t; want an open bastion", cluster.allowedIPs, cluster.restricted())
+			}
+			if member := fake.restrictions[len(fake.restrictions)-1]; member != nil {
+				return fmt.Errorf("destroy sent bastion_ssh_restricted %t, want no member", *member)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: bastionFakeRestrictedConfiguration(fake, ``, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "cidrs.#", "0"),
+					resource.TestCheckResourceAttr(address, "ssh_restricted", "true"),
+					bastionFakeExpectPosture(fake, true, "true"),
+				),
+			},
+			{
+				// Opened outside Terraform: the read shows it and the apply
+				// restricts the bastion again.
+				PreConfig:        func() { fake.clusters[bastionFakeClusterID].sshRestricted = false },
+				Config:           bastionFakeRestrictedConfiguration(fake, ``, true),
+				ConfigPlanChecks: expectUpdate,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "ssh_restricted", "true"),
+					bastionFakeExpectPosture(fake, true, "true"),
+				),
+			},
+			{
+				ResourceName:      address,
+				ImportState:       true,
+				ImportStateId:     bastionFakeClusterID,
+				ImportStateVerify: true,
+			},
+			{
+				Config:           bastionFakeRestrictedConfiguration(fake, ``, false),
+				ConfigPlanChecks: expectUpdate,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "ssh_restricted", "false"),
+					bastionFakeExpectPosture(fake, false, "false"),
+				),
+			},
+			{
+				Config:           bastionFakeRestrictedConfiguration(fake, `"203.0.113.0/24"`, true),
+				ConfigPlanChecks: expectUpdate,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "ssh_restricted", "true"),
+					bastionFakeExpectPosture(fake, true, "true", "203.0.113.0/24"),
+				),
+			},
+			{
+				// Dropping the last source keeps the bastion restricted.
+				Config:           bastionFakeRestrictedConfiguration(fake, ``, true),
+				ConfigPlanChecks: expectUpdate,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "cidrs.#", "0"),
+					resource.TestCheckResourceAttr(address, "ssh_restricted", "true"),
+					bastionFakeExpectPosture(fake, true, "true"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccClusterBastionAllowedIPsFollowsTheListWhenUnset pins a
+// configuration without ssh_restricted, on a platform that reports the
+// posture and on one from before it: the provider sends no member, the
+// attribute reads true for a list and false for an empty one, and neither
+// plans a change on the next run.
+func TestAccClusterBastionAllowedIPsFollowsTheListWhenUnset(t *testing.T) {
+	const address = "ankra_cluster_bastion_allowed_ips.main"
+	expectNoChange := resource.ConfigPlanChecks{
+		PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+	}
+	for name, isRestrictionMissing := range map[string]bool{"platform reports the posture": false, "older platform": true} {
+		t.Run(name, func(t *testing.T) {
+			fake := newBastionFake(t)
+			fake.restrictionMissing = isRestrictionMissing
+			listed := bastionFakeConfiguration(fake, bastionFakeClusterID, `"203.0.113.0/24"`)
+			empty := bastionFakeConfiguration(fake, bastionFakeClusterID, ``)
+			steps := []resource.TestStep{
+				{
+					Config: listed,
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckResourceAttr(address, "ssh_restricted", "true"),
+						bastionFakeExpectPosture(fake, true, "", "203.0.113.0/24"),
+					),
+				},
+				{Config: listed, ConfigPlanChecks: expectNoChange},
+				{
+					// An empty list without the attribute still opens the bastion.
+					Config: empty,
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckResourceAttr(address, "ssh_restricted", "false"),
+						bastionFakeExpectPosture(fake, false, ""),
+					),
+				},
+				{Config: empty, ConfigPlanChecks: expectNoChange},
+			}
+			if !isRestrictionMissing {
+				steps = append(steps, resource.TestStep{
+					// Restricted outside Terraform: the read shows it and the
+					// apply opens the bastion again, as the configuration says.
+					PreConfig: func() { fake.clusters[bastionFakeClusterID].sshRestricted = true },
+					Config:    empty,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)},
+					},
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckResourceAttr(address, "ssh_restricted", "false"),
+						bastionFakeExpectPosture(fake, false, ""),
+					),
+				})
+			}
+			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
+			for index, member := range fake.restrictions {
+				if member != nil {
+					t.Errorf("write %d sent bastion_ssh_restricted %t; a configuration without ssh_restricted sends no member", index+1, *member)
+				}
+			}
+		})
+	}
+}
+
+// TestAccClusterBastionAllowedIPsRestrictedBastionWithoutAStoredList pins
+// that a bastion restricted with no list ever stored (one created that way)
+// is read as that posture, not planned for creation again.
+func TestAccClusterBastionAllowedIPsRestrictedBastionWithoutAStoredList(t *testing.T) {
+	fake := newBastionFake(t)
+	configuration := bastionFakeRestrictedConfiguration(fake, ``, true)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: configuration},
+			{
+				PreConfig: func() { fake.clusters[bastionFakeClusterID].allowedIPs = nil },
+				Config:    configuration,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+// TestClusterBastionAllowedIPsPlanOfSSHRestricted pins the plan of an unset
+// ssh_restricted, in particular for state written before the attribute
+// existed (null): a configuration with only a list must plan no change after
+// the provider is upgraded.
+func TestClusterBastionAllowedIPsPlanOfSSHRestricted(t *testing.T) {
+	ctx := context.Background()
+	allowedIPsResource, isAllowedIPsResource := NewClusterBastionAllowedIPsResource().(*clusterBastionAllowedIPsResource)
+	if !isAllowedIPsResource {
+		t.Fatal("the resource is not a clusterBastionAllowedIPsResource")
+	}
+	var schemaResponse frameworkresource.SchemaResponse
+	allowedIPsResource.Schema(ctx, frameworkresource.SchemaRequest{}, &schemaResponse)
+	resourceSchema := schemaResponse.Schema
+	emptyRaw := tftypes.NewValue(resourceSchema.Type().TerraformType(ctx), nil)
+	set := func(cidrs ...string) types.Set {
+		elements := make([]attr.Value, 0, len(cidrs))
+		for _, cidr := range cidrs {
+			elements = append(elements, types.StringValue(cidr))
+		}
+		return types.SetValueMust(types.StringType, elements)
+	}
+	raw := func(cidrs types.Set, sshRestricted types.Bool) tftypes.Value {
+		t.Helper()
+		state := tfsdk.State{Schema: resourceSchema, Raw: emptyRaw}
+		if diagnostics := state.Set(ctx, &clusterBastionAllowedIPsModel{
+			ID: types.StringValue(bastionFakeClusterID), ClusterID: types.StringValue(bastionFakeClusterID),
+			ClusterKind: types.StringValue("hetzner"), CIDRs: cidrs, SSHRestricted: sshRestricted,
+			Timeouts: timeoutsNull(t, resourceSchema),
+		}); diagnostics.HasError() {
+			t.Fatalf("building a value: %v", diagnostics)
+		}
+		return state.Raw
+	}
+	listed, changed, empty := set("203.0.113.0/24"), set("198.51.100.7/32"), set()
+	for _, testCase := range []struct {
+		name string
+		// prior is the state, nil on a create; proposed is the plan
+		// Terraform proposes and configured the configuration.
+		prior      *tftypes.Value
+		proposed   tftypes.Value
+		configured tftypes.Value
+		want       types.Bool
+	}{
+		{"create with a list", nil, raw(listed, types.BoolUnknown()), raw(listed, types.BoolNull()), types.BoolValue(true)},
+		{"create with an empty list", nil, raw(empty, types.BoolUnknown()), raw(empty, types.BoolNull()), types.BoolValue(false)},
+		{"create with an unknown list", nil, raw(types.SetUnknown(types.StringType), types.BoolUnknown()),
+			raw(types.SetUnknown(types.StringType), types.BoolNull()), types.BoolUnknown()},
+		{"create restricted without a list", nil, raw(empty, types.BoolValue(true)), raw(empty, types.BoolValue(true)), types.BoolValue(true)},
+		{"state from before the attribute, unchanged", pointerTo(raw(listed, types.BoolNull())),
+			raw(listed, types.BoolNull()), raw(listed, types.BoolNull()), types.BoolNull()},
+		{"state from before the attribute, list changed", pointerTo(raw(listed, types.BoolNull())),
+			raw(changed, types.BoolUnknown()), raw(changed, types.BoolNull()), types.BoolValue(true)},
+		{"recorded, unchanged", pointerTo(raw(listed, types.BoolValue(true))),
+			raw(listed, types.BoolValue(true)), raw(listed, types.BoolNull()), types.BoolValue(true)},
+		{"restricted outside Terraform", pointerTo(raw(empty, types.BoolValue(true))),
+			raw(empty, types.BoolValue(true)), raw(empty, types.BoolNull()), types.BoolValue(false)},
+		{"opened in the configuration", pointerTo(raw(empty, types.BoolValue(true))),
+			raw(empty, types.BoolValue(false)), raw(empty, types.BoolValue(false)), types.BoolValue(false)},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := frameworkresource.ModifyPlanRequest{
+				Config: tfsdk.Config{Schema: resourceSchema, Raw: testCase.configured},
+				Plan:   tfsdk.Plan{Schema: resourceSchema, Raw: testCase.proposed},
+				State:  tfsdk.State{Schema: resourceSchema, Raw: emptyRaw},
+			}
+			if testCase.prior != nil {
+				request.State.Raw = *testCase.prior
+			}
+			response := frameworkresource.ModifyPlanResponse{Plan: request.Plan}
+			allowedIPsResource.ModifyPlan(ctx, request, &response)
+			if response.Diagnostics.HasError() {
+				t.Fatalf("planning: %v", response.Diagnostics)
+			}
+			var planned types.Bool
+			if diagnostics := response.Plan.GetAttribute(ctx, path.Root("ssh_restricted"), &planned); diagnostics.HasError() {
+				t.Fatalf("reading the plan: %v", diagnostics)
+			}
+			if !planned.Equal(testCase.want) {
+				t.Errorf("planned %s, want %s", planned, testCase.want)
+			}
+			if testCase.prior != nil && testCase.want.IsNull() && !response.Plan.Raw.Equal(*testCase.prior) {
+				t.Errorf("the plan differs from the state: %s", response.Plan.Raw)
+			}
+		})
+	}
+}
+
+func pointerTo[T any](value T) *T {
+	return &value
 }
 
 // TestAccClusterBastionAllowedIPsNeverConfigured pins that a bastion whose
@@ -351,6 +688,84 @@ func TestAccClusterBastionAllowedIPsRefusals(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("open beside a list", func(t *testing.T) {
+		fake := newBastionFake(t)
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{
+					Config:      bastionFakeRestrictedConfiguration(fake, `"203.0.113.0/24"`, false),
+					PlanOnly:    true,
+					ExpectError: regexp.MustCompile(`(?s)Bastion with an allowlist is restricted.*ssh_restricted.\s+is\s+false\s+but\s+.cidrs.\s+lists\s+sources`),
+				},
+			},
+		})
+		if served := fake.served(); len(served) != 0 {
+			t.Errorf("an invalid configuration reached the platform: %v", served)
+		}
+	})
+
+	t.Run("restricted without a list on an older platform", func(t *testing.T) {
+		fake := newBastionFake(t)
+		fake.restrictionMissing = true
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{
+					Config:      bastionFakeRestrictedConfiguration(fake, ``, true),
+					ExpectError: regexp.MustCompile(`(?s)Platform cannot restrict a bastion without a list.*Nothing\s+was\s+written`),
+				},
+			},
+		})
+		if len(fake.writes) != 0 {
+			t.Errorf("a platform that would open the bastion got writes %v", fake.writes)
+		}
+	})
+
+	t.Run("restricting an existing list on an older platform", func(t *testing.T) {
+		fake := newBastionFake(t)
+		fake.restrictionMissing = true
+		listed := bastionFakeConfiguration(fake, bastionFakeClusterID, `"203.0.113.0/24"`)
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{Config: listed},
+				{
+					Config:      bastionFakeRestrictedConfiguration(fake, ``, true),
+					ExpectError: regexp.MustCompile(`(?s)Platform cannot restrict a bastion without a list.*Nothing\s+was\s+written`),
+				},
+				{
+					// The refused update wrote nothing: the bastion still holds
+					// the list of the first apply.
+					Config: listed,
+					Check: resource.ComposeAggregateTestCheckFunc(
+						bastionFakeExpect(fake, "203.0.113.0/24"),
+						func(_ *terraform.State) error {
+							if len(fake.writes) != 1 {
+								return fmt.Errorf("the platform got writes %v, want the first apply's alone", fake.writes)
+							}
+							return nil
+						},
+					),
+				},
+			},
+		})
+	})
+
+	t.Run("write not answered with the restriction", func(t *testing.T) {
+		fake := newBastionFake(t)
+		fake.restrictionDroppedOnWrite = true
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{
+					Config:      bastionFakeRestrictedConfiguration(fake, ``, true),
+					ExpectError: regexp.MustCompile(`(?s)Platform did not restrict the bastion.*accepts\s+SSH\s+from\s+every\s+source`),
+				},
+			},
+		})
+	})
 
 	t.Run("cluster kind without the allowlist", func(t *testing.T) {
 		fake := newBastionFake(t)

@@ -32,3 +32,20 @@ resource "ankra_managed_cluster" "example" {
   # Also wait for the Ankra agent, not just for the provider's build.
   wait_for_agent = true
 }
+
+# TransIP Kubernetes (closed beta). The cluster is ordered together with its
+# first node pool, so node_pools names at least one.
+resource "ankra_managed_cluster" "transip" {
+  provider_name      = "transip"
+  name               = "transip-prod"
+  credential_id      = ankra_transip_credential.main.id
+  location           = "ams0" # the availability zone; a pool without zone takes it
+  kubernetes_version = "1.36.6"
+
+  node_pools = {
+    workers = {
+      size       = "node-k4"
+      node_count = 3
+    }
+  }
+}

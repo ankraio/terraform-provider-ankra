@@ -3,12 +3,12 @@
 page_title: "ankra_pipeline_merge_train Resource - ankra"
 subcategory: ""
 description: |-
-  A repository's merge train setting: whether approved pull requests are tested together on top of each other and merged in order. The counterpart of ankra pipeline train enable and disable; it is available on GitHub repositories only, which the plan checks for a repository_id that already exists; queueing a pull request (ankra pipeline train add|remove) is an operation, not configuration. Destroying it turns the train off.
+  A repository's merge train settings: whether approved pull requests are tested together on top of each other and merged in order, whether the train admits green pull requests itself, and its recovery opt-ins. The counterpart of ankra pipeline train enable and disable; it is available on GitHub repositories only, which the plan checks for a repository_id that already exists; queueing a pull request (ankra pipeline train add|remove) is an operation, not configuration. Destroying it turns the train off.
 ---
 
 # ankra_pipeline_merge_train (Resource)
 
-A repository's merge train setting: whether approved pull requests are tested together on top of each other and merged in order. The counterpart of `ankra pipeline train enable` and `disable`; it is available on GitHub repositories only, which the plan checks for a `repository_id` that already exists; queueing a pull request (`ankra pipeline train add|remove`) is an operation, not configuration. Destroying it turns the train off.
+A repository's merge train settings: whether approved pull requests are tested together on top of each other and merged in order, whether the train admits green pull requests itself, and its recovery opt-ins. The counterpart of `ankra pipeline train enable` and `disable`; it is available on GitHub repositories only, which the plan checks for a `repository_id` that already exists; queueing a pull request (`ankra pipeline train add|remove`) is an operation, not configuration. Destroying it turns the train off.
 
 ## Example Usage
 
@@ -30,8 +30,12 @@ resource "ankra_pipeline_merge_train" "platform" {
 ### Optional
 
 - `application_id` (String) Application whose linked repository the merge train belongs to. Set exactly one of `application_id` and `repository_id`. The application must already be connected to Ankra Pipelines, which happens when its setup pull request is merged; until then the platform answers 404, so apply this in a second phase after a new `ankra_application`. Changing it replaces the resource.
+- `auto_admit` (String) Whether the train puts green pull requests in itself: `off`, `shadow` (records what it would admit and admits nothing) or `on`. Unset keeps the platform's value, `off` for a new train. Switching it on makes the token's user the member every admitted pull request is requested by, and is refused for a service account token.
+- `auto_admit_criterion` (String) What auto-admit waits for: `green` (the pull request's newest run passed), `ready` (its newest run has not failed and it merges cleanly) or `ready_shadow` (admits at green and records what `ready` would have admitted). Unset keeps the platform's value, `green` for a new train. Moving it to `ready` is refused for a service account token; try `ready_shadow` first.
+- `infrastructure_recovery` (Boolean) Whether the train recovers from infrastructure outcomes itself: a car whose pull request run was cancelled, timed out or never reached a CI node is parked and re-run instead of taken out, and a car left without a run is rebuilt. Unset keeps the platform's value, `false` for a new train.
 - `max_cars` (Number) How many pull requests the train tests at once, 1 to 8. Unset keeps the platform's value.
 - `repository_id` (String) Connected repository that the merge train belongs to. Set exactly one of `application_id` and `repository_id`. Changing it replaces the resource.
+- `trusted_head_run` (Boolean) Whether the first car may merge on its pull request's own passed run instead of a run of its own, when its tree is exactly the pull request's head. Switch it on only for a repository whose pipeline runs nothing on a merge train car that its pull request run does not. Unset keeps the platform's value, `false` for a new train. Switching it on is refused for a service account token, and by a platform that does not offer it yet.
 
 ## Import
 

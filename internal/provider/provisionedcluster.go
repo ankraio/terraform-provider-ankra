@@ -196,7 +196,7 @@ func commonProvisionedAttributes(_ context.Context) map[string]schema.Attribute 
 		"GitOps repository (`owner/name`) to commit the generated stack to.")
 	attributes["description"] = optionalReplaceString("Description of the cluster.")
 	attributes["wait_for_ready"] = waitForReadyAttribute()
-	return attributes
+	return addUpdateChannelAttributes(attributes)
 }
 
 // optionalStringPointer maps an unset or empty attribute to a nil pointer, so
