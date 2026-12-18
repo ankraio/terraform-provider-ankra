@@ -49,3 +49,35 @@ resource "ankra_managed_cluster" "transip" {
     }
   }
 }
+
+# Ankra Cloud Kubernetes with the API firewall on: the cluster's Kubernetes
+# API endpoint accepts connections only from these networks, the cluster's
+# own nodes and Ankra. Networks are written in canonical CIDR form
+# (203.0.113.7/32 for one address, host bits zero). Changing api_firewall
+# updates the cluster in place; removing the block turns the firewall off.
+resource "ankra_managed_cluster" "ankra_cloud" {
+  provider_name = "ankracloud_k8s"
+  name          = "cloud-prod"
+  location      = "se-sto1"
+
+  provider_options = jsonencode({
+    control_plane = "production"
+  })
+
+  api_firewall = {
+    enabled = true
+    allowed_networks = [
+      "203.0.113.0/24",
+      "198.51.100.7/32",
+      "2001:db8::/48",
+    ]
+  }
+
+  # Sizes: `ankra cluster managed options --provider ankracloud_k8s`.
+  node_pools = {
+    workers = {
+      size       = "cloud-native-2c-4g"
+      node_count = 3
+    }
+  }
+}

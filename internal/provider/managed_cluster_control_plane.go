@@ -170,11 +170,13 @@ func addManagedClusterWarnings(warnings []client.ManagedClusterWarning, diagnost
 	}
 }
 
-// readManagedPlacement reads an Ankra Cloud Kubernetes control plane's
-// placement into the model. Other providers have none, so it is null. The
-// read is best-effort: a failed one keeps the recorded values, and a platform
-// that does not report placement yet reads as null.
-func readManagedPlacement(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
+// readManagedStatus reads an Ankra Cloud Kubernetes cluster's managed status
+// into the model: the control plane's placement and the API firewall. Other
+// providers have neither, so their placement is null. The read is
+// best-effort: a failed one keeps the recorded values, a platform that does
+// not report placement yet reads as null, and one that does not report the
+// API firewall keeps the recorded one.
+func readManagedStatus(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
 	if model.Provider.ValueString() != client.ManagedProviderAnkraCloudK8s {
 		model.PlacementState, model.PlacementBillingNote = types.StringNull(), types.StringNull()
 		return
@@ -190,6 +192,7 @@ func readManagedPlacement(ctx context.Context, apiClient *client.Client, model *
 			model.PlacementBillingNote = optionalString(*status.Placement.BillingNote)
 		}
 	}
+	model.APIFirewall = refreshedManagedAPIFirewall(model.APIFirewall, status.APIFirewall)
 }
 
 // settleManagedPlacement fills, after an apply, the placement values the
@@ -200,7 +203,7 @@ func settleManagedPlacement(ctx context.Context, apiClient *client.Client, model
 		return
 	}
 	refreshed := *model
-	readManagedPlacement(ctx, apiClient, &refreshed)
+	readManagedStatus(ctx, apiClient, &refreshed)
 	if model.PlacementState.IsUnknown() {
 		model.PlacementState = types.StringNull()
 		if !refreshed.PlacementState.IsUnknown() {
