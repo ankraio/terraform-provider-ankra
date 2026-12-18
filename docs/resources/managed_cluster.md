@@ -75,7 +75,8 @@ resource "ankra_managed_cluster" "transip" {
 # API endpoint accepts connections only from these networks, the cluster's
 # own nodes and Ankra. Networks are written in canonical CIDR form
 # (203.0.113.7/32 for one address, host bits zero). Changing api_firewall
-# updates the cluster in place; removing the block turns the firewall off.
+# updates the cluster in place. Remove the block to stop managing the
+# firewall, which leaves it as it is; set enabled = false to open the endpoint.
 resource "ankra_managed_cluster" "ankra_cloud" {
   provider_name = "ankracloud_k8s"
   name          = "cloud-prod"
@@ -116,7 +117,7 @@ resource "ankra_managed_cluster" "ankra_cloud" {
 
 ### Optional
 
-- `api_firewall` (Attributes) For `ankracloud_k8s`, the firewall in front of the cluster's Kubernetes API endpoint. With `enabled = true` the endpoint accepts connections only from `allowed_networks`, the cluster's own nodes and Ankra. It changes in place and never replaces the cluster, and each change replaces the whole setting. Removing the block turns the firewall off, which opens the endpoint to every address, and the plan warns about it. It is read back on every refresh, so a firewall changed outside Terraform shows as drift: one turned on elsewhere is turned off again by a configuration without the block. A platform that does not report the firewall leaves the recorded value as it is. It cannot be combined with `dev_cluster` in `provider_options`, and it is set here, never inside `provider_options`. Needs an Ankra platform that offers the API firewall: on an older one a create warns that the firewall was not reported, and a change fails the apply and changes nothing. (see [below for nested schema](#nestedatt--api_firewall))
+- `api_firewall` (Attributes) For `ankracloud_k8s`, the firewall in front of the cluster's Kubernetes API endpoint. With `enabled = true` the endpoint accepts connections only from `allowed_networks`, the cluster's own nodes and Ankra. It changes in place and never replaces the cluster, and each change replaces the whole setting. Without the block Terraform does not manage the firewall: a create sends none, nothing is ever changed, and the attribute shows what the platform reports, so a firewall turned on elsewhere stays on. Remove the block to stop managing the firewall, which leaves it as it is; set `enabled = false` to open the endpoint to every address. With the block, a firewall changed outside Terraform shows as drift. A platform that does not report the firewall leaves the recorded value as it is. It cannot be combined with `dev_cluster` in `provider_options`, and it is set here, never inside `provider_options`. Needs an Ankra platform that offers the API firewall: on an older one a create warns that the firewall was not reported, and a change fails the apply and changes nothing. (see [below for nested schema](#nestedatt--api_firewall))
 - `cluster_plan` (String) Control-plane plan or tier, where the provider sells several. `transip` sells none.
 - `cni` (String) Container network interface, where the provider offers a choice. `transip` offers none.
 - `credential_id` (String) Cloud credential id used to create the cluster. Required for every provider except `ankracloud_k8s`, which uses the organisation's built-in Ankra Cloud credential when unset.
@@ -203,7 +204,7 @@ Optional:
 
 Required:
 
-- `enabled` (Boolean) Whether the endpoint is restricted. `false` opens it to every address. `true` with no `allowed_networks` leaves it reachable only by the cluster's own nodes and Ankra.
+- `enabled` (Boolean) Whether the endpoint is restricted. `false` opens it to every address, and the plan warns when that turns an enabled firewall off. `true` with no `allowed_networks` leaves it reachable only by the cluster's own nodes and Ankra.
 
 Optional:
 

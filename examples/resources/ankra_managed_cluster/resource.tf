@@ -54,7 +54,8 @@ resource "ankra_managed_cluster" "transip" {
 # API endpoint accepts connections only from these networks, the cluster's
 # own nodes and Ankra. Networks are written in canonical CIDR form
 # (203.0.113.7/32 for one address, host bits zero). Changing api_firewall
-# updates the cluster in place; removing the block turns the firewall off.
+# updates the cluster in place. Remove the block to stop managing the
+# firewall, which leaves it as it is; set enabled = false to open the endpoint.
 resource "ankra_managed_cluster" "ankra_cloud" {
   provider_name = "ankracloud_k8s"
   name          = "cloud-prod"

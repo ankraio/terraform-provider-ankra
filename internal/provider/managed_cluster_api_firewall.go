@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -30,9 +31,43 @@ const managedAPIFirewallOptionKey = "api_firewall"
 // allowed_networks.
 const managedAPIFirewallMaximumNetworks = 32
 
+var managedAPIFirewallAttributeTypes = map[string]attr.Type{
+	"enabled":          types.BoolType,
+	"allowed_networks": types.SetType{ElemType: types.StringType},
+}
+
 type managedAPIFirewallModel struct {
-	Enabled         types.Bool `tfsdk:"enabled"`
-	AllowedNetworks types.Set  `tfsdk:"allowed_networks"`
+	Enabled         types.Bool
+	AllowedNetworks types.Set
+}
+
+// managedAPIFirewallObject is the api_firewall value of a model; no firewall
+// is null.
+func managedAPIFirewallObject(model *managedAPIFirewallModel) types.Object {
+	if model == nil {
+		return types.ObjectNull(managedAPIFirewallAttributeTypes)
+	}
+	return types.ObjectValueMust(managedAPIFirewallAttributeTypes, map[string]attr.Value{
+		"enabled": model.Enabled, "allowed_networks": model.AllowedNetworks,
+	})
+}
+
+// managedAPIFirewallFromObject is the model of an api_firewall value; null
+// and unknown are nil.
+func managedAPIFirewallFromObject(apiFirewall types.Object) *managedAPIFirewallModel {
+	if apiFirewall.IsNull() || apiFirewall.IsUnknown() {
+		return nil
+	}
+	attributes := apiFirewall.Attributes()
+	enabled, isBool := attributes["enabled"].(types.Bool)
+	if !isBool {
+		enabled = types.BoolNull()
+	}
+	networks, isSet := attributes["allowed_networks"].(types.Set)
+	if !isSet {
+		networks = types.SetNull(types.StringType)
+	}
+	return &managedAPIFirewallModel{Enabled: enabled, AllowedNetworks: networks}
 }
 
 func managedAPIFirewallAttribute() schema.SingleNestedAttribute {
@@ -40,20 +75,22 @@ func managedAPIFirewallAttribute() schema.SingleNestedAttribute {
 		MarkdownDescription: "For `ankracloud_k8s`, the firewall in front of the cluster's Kubernetes API endpoint. With " +
 			"`enabled = true` the endpoint accepts connections only from `allowed_networks`, the cluster's own nodes and " +
 			"Ankra. It changes in place and never replaces the cluster, and each change replaces the whole setting. " +
-			"Removing the block turns the firewall off, which opens the endpoint to every address, and the plan warns " +
-			"about it. It is read back on every refresh, so a firewall changed outside Terraform shows as drift: one " +
-			"turned on elsewhere is turned off again by a configuration without the block. A platform that does not " +
+			"Without the block Terraform does not manage the firewall: a create sends none, nothing is ever changed, and " +
+			"the attribute shows what the platform reports, so a firewall turned on elsewhere stays on. Remove the block " +
+			"to stop managing the firewall, which leaves it as it is; set `enabled = false` to open the endpoint to every " +
+			"address. With the block, a firewall changed outside Terraform shows as drift. A platform that does not " +
 			"report the firewall leaves the recorded value as it is. It cannot be combined with `dev_cluster` in " +
-			"`provider_options`, " +
-			"and it is set here, never inside `provider_options`. Needs an Ankra platform that offers the API firewall: " +
-			"on an older one a create warns that the firewall was not reported, and a change fails the apply and changes " +
-			"nothing.",
+			"`provider_options`, and it is set here, never inside `provider_options`. Needs an Ankra platform that offers " +
+			"the API firewall: on an older one a create warns that the firewall was not reported, and a change fails the " +
+			"apply and changes nothing.",
 		Optional:      true,
-		PlanModifiers: []planmodifier.Object{managedAPIFirewallOpeningModifier{}},
+		Computed:      true,
+		PlanModifiers: []planmodifier.Object{managedAPIFirewallModifier{}},
 		Attributes: map[string]schema.Attribute{
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Whether the endpoint is restricted. `false` opens it to every address. `true` with no " +
-					"`allowed_networks` leaves it reachable only by the cluster's own nodes and Ankra.",
+				MarkdownDescription: "Whether the endpoint is restricted. `false` opens it to every address, and the plan " +
+					"warns when that turns an enabled firewall off. `true` with no `allowed_networks` leaves it reachable " +
+					"only by the cluster's own nodes and Ankra.",
 				Required: true,
 			},
 			"allowed_networks": schema.SetAttribute{
@@ -71,22 +108,28 @@ func managedAPIFirewallAttribute() schema.SingleNestedAttribute {
 	}
 }
 
-// managedAPIFirewallOpeningModifier warns at plan time when an apply turns an
-// enabled API firewall off, by removing the block or by enabled = false. It
-// never asks for a replacement: every api_firewall change is applied in place
-// by Update.
-type managedAPIFirewallOpeningModifier struct{}
+// managedAPIFirewallModifier plans api_firewall. Without a block in the
+// configuration Terraform does not manage the firewall, so the plan keeps
+// what the last read recorded and Update sends nothing. With a block, it
+// warns when enabled = false turns an enabled firewall off. It never asks
+// for a replacement: every api_firewall change is applied in place by
+// Update.
+type managedAPIFirewallModifier struct{}
 
-func (managedAPIFirewallOpeningModifier) Description(_ context.Context) string {
-	return "Warns when the API firewall is turned off. A change to api_firewall never replaces the cluster."
+func (managedAPIFirewallModifier) Description(_ context.Context) string {
+	return "Without an api_firewall block the firewall is left as the platform reports it. A change to api_firewall never replaces the cluster."
 }
 
-func (modifier managedAPIFirewallOpeningModifier) MarkdownDescription(ctx context.Context) string {
+func (modifier managedAPIFirewallModifier) MarkdownDescription(ctx context.Context) string {
 	return modifier.Description(ctx)
 }
 
-func (managedAPIFirewallOpeningModifier) PlanModifyObject(_ context.Context, request planmodifier.ObjectRequest, response *planmodifier.ObjectResponse) {
-	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() || request.PlanValue.IsUnknown() {
+func (managedAPIFirewallModifier) PlanModifyObject(_ context.Context, request planmodifier.ObjectRequest, response *planmodifier.ObjectResponse) {
+	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() || request.ConfigValue.IsUnknown() {
+		return
+	}
+	if request.ConfigValue.IsNull() {
+		response.PlanValue = request.StateValue
 		return
 	}
 	recordedEnabled, plannedEnabled := managedAPIFirewallEnabled(request.StateValue), managedAPIFirewallEnabled(request.PlanValue)
@@ -95,21 +138,17 @@ func (managedAPIFirewallOpeningModifier) PlanModifyObject(_ context.Context, req
 	}
 	response.Diagnostics.AddAttributeWarning(request.Path, "API firewall will be turned off",
 		"This apply turns the cluster's API firewall off in place, so its Kubernetes API endpoint accepts connections "+
-			"from every address. The firewall is on now, as configured earlier or as turned on outside Terraform. To keep "+
-			"it, set api_firewall with enabled = true and the networks to allow.")
+			"from every address. To stop managing the firewall and leave it on, remove the api_firewall block instead.")
 }
 
 // managedAPIFirewallEnabled is the enabled member of an api_firewall object;
-// no block reads as false.
+// no firewall reads as false.
 func managedAPIFirewallEnabled(apiFirewall types.Object) types.Bool {
-	if apiFirewall.IsNull() || apiFirewall.IsUnknown() {
+	model := managedAPIFirewallFromObject(apiFirewall)
+	if model == nil || model.Enabled.IsNull() {
 		return types.BoolValue(false)
 	}
-	enabled, isBool := apiFirewall.Attributes()["enabled"].(types.Bool)
-	if !isBool || enabled.IsNull() {
-		return types.BoolValue(false)
-	}
-	return enabled
+	return model.Enabled
 }
 
 // managedAPIFirewallCanonicalNetwork answers the canonical CIDR form the
@@ -194,10 +233,11 @@ func validateManagedAPIFirewall(provider types.String, options map[string]any, a
 	}
 }
 
-// managedAPIFirewallSetting is the setting the model asks for, with the
-// networks sorted so a request body does not depend on set order. No block
-// is nil.
-func managedAPIFirewallSetting(ctx context.Context, model *managedAPIFirewallModel, diagnostics *diag.Diagnostics) *client.ManagedAPIFirewall {
+// managedAPIFirewallSetting is the setting an api_firewall value asks for,
+// with the networks sorted so a request body does not depend on set order.
+// A null or unknown value asks for nothing and is nil.
+func managedAPIFirewallSetting(ctx context.Context, apiFirewall types.Object, diagnostics *diag.Diagnostics) *client.ManagedAPIFirewall {
+	model := managedAPIFirewallFromObject(apiFirewall)
 	if model == nil {
 		return nil
 	}
@@ -209,25 +249,17 @@ func managedAPIFirewallSetting(ctx context.Context, model *managedAPIFirewallMod
 	return &client.ManagedAPIFirewall{Enabled: model.Enabled.ValueBool(), AllowedNetworks: networks}
 }
 
-func managedAPIFirewallEqual(left, right *managedAPIFirewallModel) bool {
-	if left == nil || right == nil {
-		return left == right
-	}
-	return left.Enabled.Equal(right.Enabled) && left.AllowedNetworks.Equal(right.AllowedNetworks)
-}
-
 // refreshedManagedAPIFirewall is the api_firewall a read records. A platform
 // that does not report the firewall keeps the recorded value. So does a
-// firewall that is off on both sides: no block and enabled = false both mean
-// an endpoint open to every address, whatever networks are stored beside it.
-// Anything else records what the platform reports; an empty list is recorded
-// as it was written, null or empty.
+// firewall recorded off that is still off: its networks have no effect, so
+// what the platform stores beside it is not compared. Anything else records
+// what the platform reports; an empty list is recorded as it was written,
+// null or empty.
 func refreshedManagedAPIFirewall(recorded *managedAPIFirewallModel, reported *client.ManagedAPIFirewall) *managedAPIFirewallModel {
 	if reported == nil {
 		return recorded
 	}
-	isRecordedEnabled := recorded != nil && recorded.Enabled.ValueBool()
-	if !isRecordedEnabled && !reported.Enabled {
+	if recorded != nil && !recorded.Enabled.ValueBool() && !reported.Enabled {
 		return recorded
 	}
 	networks := types.SetNull(types.StringType)
@@ -238,12 +270,12 @@ func refreshedManagedAPIFirewall(recorded *managedAPIFirewallModel, reported *cl
 }
 
 // changeManagedAPIFirewall applies an api_firewall change to an existing
-// Ankra Cloud Kubernetes cluster and reports whether it succeeded. The
-// platform replaces the whole setting before it answers, so there is nothing
-// to wait for. A removed block turns the firewall off and clears its
-// networks.
-func changeManagedAPIFirewall(ctx context.Context, apiClient *client.Client, provider, clusterID string, recorded, planned *managedAPIFirewallModel, diagnostics *diag.Diagnostics) bool {
-	if provider != client.ManagedProviderAnkraCloudK8s || managedAPIFirewallEqual(recorded, planned) {
+// Ankra Cloud Kubernetes cluster and reports whether it succeeded. The plan
+// differs from the record only when the configuration has the block, so a
+// firewall Terraform does not manage is never written. The platform replaces
+// the whole setting before it answers, so there is nothing to wait for.
+func changeManagedAPIFirewall(ctx context.Context, apiClient *client.Client, provider, clusterID string, recorded, planned types.Object, diagnostics *diag.Diagnostics) bool {
+	if provider != client.ManagedProviderAnkraCloudK8s || planned.Equal(recorded) {
 		return true
 	}
 	setting := managedAPIFirewallSetting(ctx, planned, diagnostics)
@@ -251,7 +283,7 @@ func changeManagedAPIFirewall(ctx context.Context, apiClient *client.Client, pro
 		return false
 	}
 	if setting == nil {
-		setting = &client.ManagedAPIFirewall{}
+		return true
 	}
 	if _, changeError := apiClient.SetManagedAPIFirewall(ctx, provider, clusterID, *setting); changeError != nil {
 		diagnostics.AddAttributeError(path.Root("api_firewall"), "Unable to change the API firewall",
@@ -278,13 +310,13 @@ func apiFirewallChangeFailure(ctx context.Context, apiClient *client.Client, clu
 		apiError.StatusCode)
 }
 
-// warnUnreportedManagedAPIFirewall warns, after a create that asked for an
-// API firewall, when the platform does not report one for the new cluster:
-// such a platform predates the firewall and ignored the request, so the
-// endpoint is open while the state says otherwise. A status that cannot be
-// read says nothing either way.
+// warnUnreportedManagedAPIFirewall warns, after a create whose configuration
+// asked for an API firewall, when the platform does not report one for the
+// new cluster: such a platform predates the firewall and ignored the request,
+// so the endpoint is open while the state says otherwise. A create that asked
+// for none, and a status that cannot be read, say nothing either way.
 func warnUnreportedManagedAPIFirewall(ctx context.Context, apiClient *client.Client, model *managedClusterModel, diagnostics *diag.Diagnostics) {
-	if model.APIFirewall == nil {
+	if model.APIFirewall.IsNull() || model.APIFirewall.IsUnknown() {
 		return
 	}
 	status, statusError := apiClient.GetManagedClusterStatus(ctx, model.Provider.ValueString(), model.ClusterID.ValueString())

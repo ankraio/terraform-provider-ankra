@@ -53,20 +53,23 @@ func managedAPIFirewallStoredRemotely(fake *lanesFake, stored map[string]any) {
 	}
 }
 
-// TestAccManagedClusterAPIFirewallChangesInPlace pins the life of
-// api_firewall on an Ankra Cloud Kubernetes cluster: the create sends it
-// inside the provider's option object, every later change goes through PUT
-// .../api-firewall and updates in place, a firewall changed outside
-// Terraform is drift, an unset allowed_networks does not fight the empty
-// list the platform reports, and removing the block turns the firewall off
-// and stays off without a further plan.
+// TestAccManagedClusterAPIFirewallChangesInPlace pins the life of a
+// configured api_firewall on an Ankra Cloud Kubernetes cluster: the create
+// sends it inside the provider's option object, every later change goes
+// through PUT .../api-firewall and updates in place, a firewall changed
+// outside Terraform is drift, an unset allowed_networks does not fight the
+// empty list the platform reports, enabled = false turns the firewall off,
+// and removing the block sends nothing and leaves the firewall to the
+// platform, whose later changes then plan nothing.
 func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
 	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	twoNetworks := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["203.0.113.0/24", "2001:db8::/48"] }`)
 	oneAddress := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["198.51.100.7/32"] }`)
 	nodesAndAnkraOnly := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true }`)
+	turnedOff := managedAPIFirewallConfig(fake, `api_firewall = { enabled = false }`)
 	withoutBlock := managedAPIFirewallConfig(fake, "")
+	asTurnedOnElsewhere := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["192.0.2.0/24"] }`)
 	updatesInPlace := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 		plancheck.ExpectResourceAction(managedAPIFirewallResource, plancheck.ResourceActionUpdate),
 	}}
@@ -77,6 +80,7 @@ func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
 	firstWrite := map[string]any{"enabled": true, "allowed_networks": []any{"198.51.100.7/32"}}
 	nodesAndAnkraWrite := map[string]any{"enabled": true, "allowed_networks": []any{}}
 	offWrite := map[string]any{"enabled": false, "allowed_networks": []any{}}
+	everyWrite := []map[string]any{firstWrite, firstWrite, nodesAndAnkraWrite, offWrite}
 
 	var clusterID string
 	resource.Test(t, resource.TestCase{
@@ -136,11 +140,94 @@ func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
 			},
 			{Config: nodesAndAnkraOnly, ConfigPlanChecks: plansNothing},
 			{
-				Config:           withoutBlock,
+				Config:           turnedOff,
 				ConfigPlanChecks: updatesInPlace,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckNoResourceAttr(managedAPIFirewallResource, "api_firewall.enabled"),
-					expectWrites(firstWrite, firstWrite, nodesAndAnkraWrite, offWrite),
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "false"),
+					expectWrites(everyWrite...),
+				),
+			},
+			{Config: turnedOff, ConfigPlanChecks: plansNothing},
+			{
+				Config:           nodesAndAnkraOnly,
+				ConfigPlanChecks: updatesInPlace,
+				Check:            expectWrites(append(append([]map[string]any{}, everyWrite...), nodesAndAnkraWrite)...),
+			},
+			{
+				// Removing the block stops managing the firewall: nothing is
+				// sent and it stays on.
+				Config:           withoutBlock,
+				ConfigPlanChecks: plansNothing,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "true"),
+					expectWrites(append(append([]map[string]any{}, everyWrite...), nodesAndAnkraWrite)...),
+					lanesCheck(func() error {
+						return lanesExpect("stored firewall", fake.clusters[clusterID].apiFirewall,
+							map[string]any{"enabled": true, "allowed_networks": []any{}})
+					}),
+				),
+			},
+			{
+				// A firewall changed elsewhere is followed, never undone.
+				PreConfig: func() {
+					managedAPIFirewallStoredRemotely(fake, map[string]any{"enabled": true, "allowed_networks": []any{"192.0.2.0/24"}})
+				},
+				Config:           withoutBlock,
+				ConfigPlanChecks: plansNothing,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "true"),
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.allowed_networks.#", "1"),
+					resource.TestCheckTypeSetElemAttr(managedAPIFirewallResource, "api_firewall.allowed_networks.*", "192.0.2.0/24"),
+					expectWrites(append(append([]map[string]any{}, everyWrite...), nodesAndAnkraWrite)...),
+				),
+			},
+			{
+				// Writing the block as the platform has it takes the firewall
+				// under management without a change.
+				Config:           asTurnedOnElsewhere,
+				ConfigPlanChecks: plansNothing,
+				Check:            expectWrites(append(append([]map[string]any{}, everyWrite...), nodesAndAnkraWrite)...),
+			},
+		},
+		CheckDestroy: func(*terraform.State) error {
+			return lanesExpect("creates", len(fake.createBodies["ankracloud_k8s"]), 1)
+		},
+	})
+}
+
+// TestAccManagedClusterAPIFirewallUnmanagedIsLeftAlone pins a configuration
+// that never names api_firewall: the create sends none, the attribute shows
+// what the platform reports, and a firewall turned on outside Terraform plans
+// nothing and is never written, also when another change is applied.
+func TestAccManagedClusterAPIFirewallUnmanagedIsLeftAlone(t *testing.T) {
+	lanesFastPolling(t)
+	fake := newLanesFake(t)
+	withoutBlock := managedAPIFirewallConfig(fake, "")
+	withTwoNodes := strings.Replace(withoutBlock, "node_count = 1", "node_count = 2", 1)
+	plansNothing := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	leftAlone := lanesCheck(func() error {
+		if writesError := lanesExpect("api-firewall writes", len(fake.apiFirewallWrites), 0); writesError != nil {
+			return writesError
+		}
+		for _, cluster := range fake.clusters {
+			if storedError := lanesExpect("stored firewall", cluster.apiFirewall,
+				map[string]any{"enabled": true, "allowed_networks": []any{"192.0.2.0/24"}}); storedError != nil {
+				return storedError
+			}
+		}
+		return nil
+	})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: withoutBlock,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "false"),
+					lanesCheck(func() error {
+						return lanesExpect("create options", fake.createBodies["ankracloud_k8s"][0]["ankracloud_k8s"],
+							map[string]any{"control_plane": "development"})
+					}),
 				),
 			},
 			{Config: withoutBlock, ConfigPlanChecks: plansNothing},
@@ -149,10 +236,21 @@ func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
 					managedAPIFirewallStoredRemotely(fake, map[string]any{"enabled": true, "allowed_networks": []any{"192.0.2.0/24"}})
 				},
 				Config:           withoutBlock,
-				ConfigPlanChecks: updatesInPlace,
+				ConfigPlanChecks: plansNothing,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckNoResourceAttr(managedAPIFirewallResource, "api_firewall.enabled"),
-					expectWrites(firstWrite, firstWrite, nodesAndAnkraWrite, offWrite, offWrite),
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "true"),
+					resource.TestCheckTypeSetElemAttr(managedAPIFirewallResource, "api_firewall.allowed_networks.*", "192.0.2.0/24"),
+					leftAlone,
+				),
+			},
+			{
+				Config: withTwoNodes,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(managedAPIFirewallResource, plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "true"),
+					leftAlone,
 				),
 			},
 		},
@@ -244,6 +342,36 @@ func TestAccManagedClusterAPIFirewallAfterImport(t *testing.T) {
 	})
 }
 
+// TestAccManagedClusterAPIFirewallImportedUnmanaged pins that an imported
+// cluster whose configuration has no api_firewall keeps the firewall it has:
+// the adopting apply writes nothing and the attribute shows it.
+func TestAccManagedClusterAPIFirewallImportedUnmanaged(t *testing.T) {
+	lanesFastPolling(t)
+	fake := newLanesFake(t)
+	existing := fake.addCluster("ankracloud_k8s", "tf-cloud", "online")
+	existing.pools["default"] = map[string]any{
+		"name": "default", "size": "c2-4g", "count": 1, "labels": map[string]any{}, "taints": []any{},
+		"zone": "se-sto1", "root_volume_type": "standard", "root_volume_size_gb": 50,
+	}
+	stored := map[string]any{"enabled": true, "allowed_networks": []any{"203.0.113.0/24"}}
+	existing.apiFirewall = stored
+	steps := lanesImportAdoptionSteps(managedAPIFirewallResource, "ankracloud_k8s/"+existing.id, managedAPIFirewallConfig(fake, ""))
+	steps[1].Check = resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttr(managedAPIFirewallResource, "api_firewall.enabled", "true"),
+		resource.TestCheckTypeSetElemAttr(managedAPIFirewallResource, "api_firewall.allowed_networks.*", "203.0.113.0/24"),
+		lanesCheck(func() error {
+			if writesError := lanesExpect("api-firewall writes", len(fake.apiFirewallWrites), 0); writesError != nil {
+				return writesError
+			}
+			return lanesExpect("stored firewall", existing.apiFirewall, stored)
+		}),
+	)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps:                    steps,
+	})
+}
+
 // TestAccManagedClusterAPIFirewallRefusalCarriesTheReason pins that the
 // platform's refusal of a change reaches the practitioner with its reason,
 // and that the refused change stays planned.
@@ -320,9 +448,9 @@ resource "ankra_managed_cluster" "doks" {
 }
 
 // TestManagedClusterAPIFirewallSchema pins the attribute's shape: optional
-// and not computed, so removing the block plans its removal, and with no plan
-// modifier but the one that warns, so no change to it can replace the
-// cluster.
+// and computed, so a configuration without the block leaves the firewall to
+// the platform, and with no plan modifier but its own, so no change to it can
+// replace the cluster.
 func TestManagedClusterAPIFirewallSchema(t *testing.T) {
 	var response frameworkresource.SchemaResponse
 	NewManagedClusterResource().Schema(context.Background(), frameworkresource.SchemaRequest{}, &response)
@@ -330,11 +458,14 @@ func TestManagedClusterAPIFirewallSchema(t *testing.T) {
 	if !isNested {
 		t.Fatalf("api_firewall is %T, want a single nested attribute", response.Schema.Attributes["api_firewall"])
 	}
-	if !apiFirewall.Optional || apiFirewall.Computed || apiFirewall.Required {
-		t.Errorf("api_firewall must be optional only: %+v", apiFirewall)
+	if !apiFirewall.Optional || !apiFirewall.Computed || apiFirewall.Required {
+		t.Errorf("api_firewall must be optional and computed: %+v", apiFirewall)
 	}
-	if len(apiFirewall.PlanModifiers) != 1 || apiFirewall.PlanModifiers[0] != (managedAPIFirewallOpeningModifier{}) {
-		t.Errorf("api_firewall must carry only the modifier that warns: %+v", apiFirewall.PlanModifiers)
+	if len(apiFirewall.PlanModifiers) != 1 || apiFirewall.PlanModifiers[0] != (managedAPIFirewallModifier{}) {
+		t.Errorf("api_firewall must carry only its own plan modifier: %+v", apiFirewall.PlanModifiers)
+	}
+	if !reflect.DeepEqual(apiFirewall.GetType(), types.ObjectType{AttrTypes: managedAPIFirewallAttributeTypes}) {
+		t.Errorf("api_firewall is of type %v, want the model's attribute types", apiFirewall.GetType())
 	}
 	enabled, isBool := apiFirewall.Attributes["enabled"].(schema.BoolAttribute)
 	if !isBool || !enabled.Required {
@@ -347,48 +478,58 @@ func TestManagedClusterAPIFirewallSchema(t *testing.T) {
 }
 
 func managedAPIFirewallTestObject(enabled types.Bool, networks types.Set) types.Object {
-	return types.ObjectValueMust(
-		map[string]attr.Type{"enabled": types.BoolType, "allowed_networks": types.SetType{ElemType: types.StringType}},
-		map[string]attr.Value{"enabled": enabled, "allowed_networks": networks})
+	return managedAPIFirewallObject(&managedAPIFirewallModel{Enabled: enabled, AllowedNetworks: networks})
 }
 
-// TestManagedAPIFirewallOpeningModifier pins that the plan warns when an
-// enabled firewall is turned off, by a removed block or by enabled = false,
-// and only then, and that no api_firewall change asks for a replacement.
-func TestManagedAPIFirewallOpeningModifier(t *testing.T) {
+// TestManagedAPIFirewallModifier pins the plan of api_firewall: without a
+// block the recorded firewall is planned, whatever it is, so nothing is ever
+// sent for it; with a block the plan is the configuration, with a warning
+// only when enabled = false turns an enabled firewall off; and no change asks
+// for a replacement.
+func TestManagedAPIFirewallModifier(t *testing.T) {
 	networks := managedAPIFirewallTestSet("203.0.113.0/24")
 	on := managedAPIFirewallTestObject(types.BoolValue(true), networks)
-	off := managedAPIFirewallTestObject(types.BoolValue(false), networks)
+	off := managedAPIFirewallTestObject(types.BoolValue(false), types.SetNull(types.StringType))
+	narrower := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet())
 	notKnownYet := managedAPIFirewallTestObject(types.BoolUnknown(), networks)
-	noBlock := types.ObjectNull(on.AttributeTypes(context.Background()))
+	noBlock := types.ObjectNull(managedAPIFirewallAttributeTypes)
+	unknown := types.ObjectUnknown(managedAPIFirewallAttributeTypes)
 	existing, absent := tftypes.NewValue(tftypes.String, "recorded"), tftypes.NewValue(tftypes.String, nil)
 	cases := []struct {
-		name         string
-		state, plan  tftypes.Value
-		recorded     types.Object
-		planned      types.Object
-		wantWarnings int
+		name                      string
+		state, plan               tftypes.Value
+		recorded, config, planned types.Object
+		want                      types.Object
+		wantWarnings              int
 	}{
-		{"block removed", existing, existing, on, noBlock, 1},
-		{"enabled set to false", existing, existing, on, off, 1},
-		{"networks changed", existing, existing, on, managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet()), 0},
-		{"turned on", existing, existing, noBlock, on, 0},
-		{"off stays off", existing, existing, off, noBlock, 0},
-		{"no block on either side", existing, existing, noBlock, noBlock, 0},
-		{"enabled not known until apply", existing, existing, on, notKnownYet, 0},
-		{"block not known until apply", existing, existing, on, types.ObjectUnknown(on.AttributeTypes(context.Background())), 0},
-		{"create", absent, existing, noBlock, on, 0},
-		{"destroy", existing, absent, on, noBlock, 0},
+		{"no block keeps an enabled firewall", existing, existing, on, noBlock, unknown, on, 0},
+		{"no block keeps an enabled firewall in an unchanged plan", existing, existing, on, noBlock, on, on, 0},
+		{"no block keeps a disabled firewall", existing, existing, off, noBlock, unknown, off, 0},
+		{"no block and no recorded firewall", existing, existing, noBlock, noBlock, unknown, noBlock, 0},
+		{"enabled set to false", existing, existing, on, off, off, off, 1},
+		{"networks changed", existing, existing, on, narrower, narrower, narrower, 0},
+		{"turned on", existing, existing, off, on, on, on, 0},
+		{"turned on over no recorded firewall", existing, existing, noBlock, on, on, on, 0},
+		{"off stays off", existing, existing, off, off, off, off, 0},
+		{"off over no recorded firewall", existing, existing, noBlock, off, off, off, 0},
+		{"enabled not known until apply", existing, existing, on, notKnownYet, notKnownYet, notKnownYet, 0},
+		{"block not known until apply", existing, existing, on, unknown, unknown, unknown, 0},
+		{"create without a block", absent, existing, noBlock, noBlock, unknown, unknown, 0},
+		{"create with a block", absent, existing, noBlock, on, on, on, 0},
+		{"destroy", existing, absent, on, noBlock, noBlock, noBlock, 0},
 	}
 	for _, testCase := range cases {
-		var response planmodifier.ObjectResponse
-		managedAPIFirewallOpeningModifier{}.PlanModifyObject(context.Background(), planmodifier.ObjectRequest{
+		response := planmodifier.ObjectResponse{PlanValue: testCase.planned}
+		managedAPIFirewallModifier{}.PlanModifyObject(context.Background(), planmodifier.ObjectRequest{
 			Path:  path.Root("api_firewall"),
 			State: tfsdk.State{Raw: testCase.state}, Plan: tfsdk.Plan{Raw: testCase.plan},
-			StateValue: testCase.recorded, PlanValue: testCase.planned,
+			StateValue: testCase.recorded, ConfigValue: testCase.config, PlanValue: testCase.planned,
 		}, &response)
 		if response.Diagnostics.HasError() || response.Diagnostics.WarningsCount() != testCase.wantWarnings {
 			t.Errorf("%s: got %v, want %d warnings", testCase.name, response.Diagnostics, testCase.wantWarnings)
+		}
+		if !response.PlanValue.Equal(testCase.want) {
+			t.Errorf("%s: planned %v, want %v", testCase.name, response.PlanValue, testCase.want)
 		}
 		if response.RequiresReplace {
 			t.Errorf("%s: an api_firewall change must never replace the cluster", testCase.name)
@@ -516,23 +657,29 @@ func TestValidateManagedAPIFirewall(t *testing.T) {
 
 func TestManagedAPIFirewallSetting(t *testing.T) {
 	var diagnostics diag.Diagnostics
-	if setting := managedAPIFirewallSetting(context.Background(), nil, &diagnostics); setting != nil {
-		t.Errorf("no block must be no setting, got %+v", setting)
+	for name, unmanaged := range map[string]types.Object{
+		"no block": types.ObjectNull(managedAPIFirewallAttributeTypes), "not known yet": types.ObjectUnknown(managedAPIFirewallAttributeTypes),
+	} {
+		if setting := managedAPIFirewallSetting(context.Background(), unmanaged, &diagnostics); setting != nil {
+			t.Errorf("%s must ask for nothing, got %+v", name, setting)
+		}
 	}
 	cases := []struct {
-		name  string
-		model managedAPIFirewallModel
-		want  client.ManagedAPIFirewall
+		name        string
+		apiFirewall types.Object
+		want        client.ManagedAPIFirewall
 	}{
-		{"networks are sorted", managedAPIFirewallModel{Enabled: types.BoolValue(true), AllowedNetworks: managedAPIFirewallTestSet("203.0.113.0/24", "2001:db8::/48")},
+		{"networks are sorted", managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("203.0.113.0/24", "2001:db8::/48")),
 			client.ManagedAPIFirewall{Enabled: true, AllowedNetworks: []string{"2001:db8::/48", "203.0.113.0/24"}}},
-		{"unset networks are an empty list", managedAPIFirewallModel{Enabled: types.BoolValue(true), AllowedNetworks: types.SetNull(types.StringType)},
+		{"unset networks are an empty list", managedAPIFirewallTestObject(types.BoolValue(true), types.SetNull(types.StringType)),
 			client.ManagedAPIFirewall{Enabled: true, AllowedNetworks: []string{}}},
-		{"off keeps its networks", managedAPIFirewallModel{Enabled: types.BoolValue(false), AllowedNetworks: managedAPIFirewallTestSet("203.0.113.0/24")},
+		{"off with no networks", managedAPIFirewallTestObject(types.BoolValue(false), types.SetNull(types.StringType)),
+			client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{}}},
+		{"off keeps its networks", managedAPIFirewallTestObject(types.BoolValue(false), managedAPIFirewallTestSet("203.0.113.0/24")),
 			client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{"203.0.113.0/24"}}},
 	}
 	for _, testCase := range cases {
-		setting := managedAPIFirewallSetting(context.Background(), &testCase.model, &diagnostics)
+		setting := managedAPIFirewallSetting(context.Background(), testCase.apiFirewall, &diagnostics)
 		if setting == nil || !reflect.DeepEqual(*setting, testCase.want) {
 			t.Errorf("%s: got %+v, want %+v", testCase.name, setting, testCase.want)
 		}
@@ -553,15 +700,21 @@ func TestRefreshedManagedAPIFirewall(t *testing.T) {
 		reported *client.ManagedAPIFirewall
 		want     *managedAPIFirewallModel
 	}{
-		{"not reported keeps no block", nil, nil, nil},
+		{"not reported keeps no firewall", nil, nil, nil},
 		{"not reported keeps the recorded firewall", model(true, managedAPIFirewallTestSet("203.0.113.0/24")), nil,
 			model(true, managedAPIFirewallTestSet("203.0.113.0/24"))},
-		{"off remotely keeps no block", nil, &client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{}}, nil},
+		{"off is recorded over no firewall", nil, &client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{}}, model(false, unsetNetworks)},
+		{"off with networks is recorded over no firewall", nil, &client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{"192.0.2.0/24"}},
+			model(false, managedAPIFirewallTestSet("192.0.2.0/24"))},
 		{"off on both sides keeps the recorded networks", model(false, managedAPIFirewallTestSet("203.0.113.0/24")),
 			&client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{}}, model(false, managedAPIFirewallTestSet("203.0.113.0/24"))},
+		{"off on both sides keeps unset networks", model(false, unsetNetworks),
+			&client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{"192.0.2.0/24"}}, model(false, unsetNetworks)},
 		{"turned on outside Terraform", nil, &client.ManagedAPIFirewall{Enabled: true, AllowedNetworks: []string{"192.0.2.0/24"}},
 			model(true, managedAPIFirewallTestSet("192.0.2.0/24"))},
 		{"turned on outside Terraform with no networks", nil, &client.ManagedAPIFirewall{Enabled: true}, model(true, unsetNetworks)},
+		{"turned on outside Terraform over a recorded off", model(false, unsetNetworks),
+			&client.ManagedAPIFirewall{Enabled: true, AllowedNetworks: []string{"192.0.2.0/24"}}, model(true, managedAPIFirewallTestSet("192.0.2.0/24"))},
 		{"turned off outside Terraform", model(true, managedAPIFirewallTestSet("203.0.113.0/24")),
 			&client.ManagedAPIFirewall{Enabled: false, AllowedNetworks: []string{"203.0.113.0/24"}}, model(false, managedAPIFirewallTestSet("203.0.113.0/24"))},
 		{"networks changed outside Terraform", model(true, managedAPIFirewallTestSet("203.0.113.0/24")),
@@ -578,10 +731,27 @@ func TestRefreshedManagedAPIFirewall(t *testing.T) {
 			model(true, managedAPIFirewallTestSet("203.0.113.0/24", "2001:db8::/48"))},
 	}
 	for _, testCase := range cases {
-		got := refreshedManagedAPIFirewall(testCase.recorded, testCase.reported)
-		if !managedAPIFirewallEqual(got, testCase.want) {
-			t.Errorf("%s: got %+v, want %+v", testCase.name, got, testCase.want)
+		got := managedAPIFirewallObject(refreshedManagedAPIFirewall(testCase.recorded, testCase.reported))
+		if want := managedAPIFirewallObject(testCase.want); !got.Equal(want) {
+			t.Errorf("%s: got %v, want %v", testCase.name, got, want)
 		}
+	}
+}
+
+func TestManagedAPIFirewallObjectRoundTrip(t *testing.T) {
+	for name, unmanaged := range map[string]types.Object{
+		"null": types.ObjectNull(managedAPIFirewallAttributeTypes), "unknown": types.ObjectUnknown(managedAPIFirewallAttributeTypes),
+	} {
+		if model := managedAPIFirewallFromObject(unmanaged); model != nil {
+			t.Errorf("%s must be no model, got %+v", name, model)
+		}
+	}
+	if !managedAPIFirewallObject(nil).IsNull() {
+		t.Error("no model must be a null object")
+	}
+	original := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("203.0.113.0/24"))
+	if roundTrip := managedAPIFirewallObject(managedAPIFirewallFromObject(original)); !roundTrip.Equal(original) {
+		t.Errorf("round trip gave %v, want %v", roundTrip, original)
 	}
 }
 
@@ -604,16 +774,17 @@ func managedAPIFirewallStatusServer(t *testing.T, status int, body string) (*cli
 }
 
 func TestWarnUnreportedManagedAPIFirewall(t *testing.T) {
-	withBlock := &managedAPIFirewallModel{Enabled: types.BoolValue(true), AllowedNetworks: types.SetNull(types.StringType)}
+	withBlock := managedAPIFirewallTestObject(types.BoolValue(true), types.SetNull(types.StringType))
 	cases := []struct {
 		name         string
-		apiFirewall  *managedAPIFirewallModel
+		apiFirewall  types.Object
 		status       int
 		body         string
 		wantWarnings int
 		wantServed   int
 	}{
-		{"no block asks nothing", nil, http.StatusOK, `{"status":"running"}`, 0, 0},
+		{"no block asks nothing", types.ObjectUnknown(managedAPIFirewallAttributeTypes), http.StatusOK, `{"status":"running"}`, 0, 0},
+		{"no firewall asks nothing", types.ObjectNull(managedAPIFirewallAttributeTypes), http.StatusOK, `{"status":"running"}`, 0, 0},
 		{"reported", withBlock, http.StatusOK, `{"status":"running","api_firewall":{"enabled":true,"allowed_networks":[]}}`, 0, 1},
 		{"field absent", withBlock, http.StatusOK, `{"status":"running"}`, 1, 1},
 		{"field null", withBlock, http.StatusOK, `{"status":"running","api_firewall":null}`, 1, 1},
@@ -634,35 +805,87 @@ func TestWarnUnreportedManagedAPIFirewall(t *testing.T) {
 }
 
 // TestReadManagedStatusAPIFirewall pins the read with and without the field:
-// a status that answers api_firewall is recorded, and one that leaves it out
-// or cannot be read keeps what was recorded.
+// a status that answers api_firewall is recorded, also over no recorded
+// firewall, and one that leaves it out or cannot be read keeps what was
+// recorded.
 func TestReadManagedStatusAPIFirewall(t *testing.T) {
-	recorded := &managedAPIFirewallModel{Enabled: types.BoolValue(true), AllowedNetworks: managedAPIFirewallTestSet("203.0.113.0/24")}
+	recorded := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("203.0.113.0/24"))
+	reported := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("192.0.2.0/24"))
+	noFirewall := types.ObjectNull(managedAPIFirewallAttributeTypes)
+	reportedBody := `{"status":"running","api_firewall":{"enabled":true,"allowed_networks":["192.0.2.0/24"]}}`
 	cases := []struct {
-		name   string
-		status int
-		body   string
-		want   *managedAPIFirewallModel
+		name     string
+		recorded types.Object
+		status   int
+		body     string
+		want     types.Object
 	}{
-		{"reported", http.StatusOK, `{"status":"running","api_firewall":{"enabled":true,"allowed_networks":["192.0.2.0/24"]}}`,
-			&managedAPIFirewallModel{Enabled: types.BoolValue(true), AllowedNetworks: managedAPIFirewallTestSet("192.0.2.0/24")}},
-		{"field absent", http.StatusOK, `{"status":"running"}`, recorded},
-		{"field null", http.StatusOK, `{"status":"running","api_firewall":null}`, recorded},
-		{"status unreadable", http.StatusForbidden, `{"detail":"Forbidden"}`, recorded},
+		{"reported", recorded, http.StatusOK, reportedBody, reported},
+		{"reported over no recorded firewall", noFirewall, http.StatusOK, reportedBody, reported},
+		{"field absent", recorded, http.StatusOK, `{"status":"running"}`, recorded},
+		{"field absent over no recorded firewall", noFirewall, http.StatusOK, `{"status":"running"}`, noFirewall},
+		{"field null", recorded, http.StatusOK, `{"status":"running","api_firewall":null}`, recorded},
+		{"status unreadable", recorded, http.StatusForbidden, `{"detail":"Forbidden"}`, recorded},
 	}
 	for _, testCase := range cases {
 		apiClient, _ := managedAPIFirewallStatusServer(t, testCase.status, testCase.body)
 		model := managedClusterModel{
-			Provider: types.StringValue(client.ManagedProviderAnkraCloudK8s), ClusterID: types.StringValue("c-1"), APIFirewall: recorded,
+			Provider: types.StringValue(client.ManagedProviderAnkraCloudK8s), ClusterID: types.StringValue("c-1"), APIFirewall: testCase.recorded,
 		}
 		readManagedStatus(context.Background(), apiClient, &model)
-		if !managedAPIFirewallEqual(model.APIFirewall, testCase.want) {
-			t.Errorf("%s: got %+v, want %+v", testCase.name, model.APIFirewall, testCase.want)
+		if !model.APIFirewall.Equal(testCase.want) {
+			t.Errorf("%s: got %v, want %v", testCase.name, model.APIFirewall, testCase.want)
 		}
 	}
-	other := managedClusterModel{Provider: types.StringValue(client.ManagedProviderDOKS), ClusterID: types.StringValue("c-1")}
+	other := managedClusterModel{Provider: types.StringValue(client.ManagedProviderDOKS), ClusterID: types.StringValue("c-1"), APIFirewall: noFirewall}
 	readManagedStatus(context.Background(), nil, &other)
-	if other.APIFirewall != nil {
-		t.Errorf("another provider has no API firewall, got %+v", other.APIFirewall)
+	if !other.APIFirewall.IsNull() {
+		t.Errorf("another provider has no API firewall, got %v", other.APIFirewall)
+	}
+}
+
+// TestSettleManagedStatusAPIFirewall pins what an apply records: a planned
+// firewall is kept whatever the platform reports, and one the plan left
+// unknown, on a create without the block, takes what the platform reports or
+// null.
+func TestSettleManagedStatusAPIFirewall(t *testing.T) {
+	planned := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("203.0.113.0/24"))
+	reported := managedAPIFirewallTestObject(types.BoolValue(true), managedAPIFirewallTestSet("192.0.2.0/24"))
+	noFirewall := types.ObjectNull(managedAPIFirewallAttributeTypes)
+	unknown := types.ObjectUnknown(managedAPIFirewallAttributeTypes)
+	reportedBody := `{"status":"running","api_firewall":{"enabled":true,"allowed_networks":["192.0.2.0/24"]}}`
+	cases := []struct {
+		name    string
+		planned types.Object
+		status  int
+		body    string
+		want    types.Object
+	}{
+		{"planned is kept", planned, http.StatusOK, reportedBody, planned},
+		{"unknown takes what is reported", unknown, http.StatusOK, reportedBody, reported},
+		{"unknown and not reported is null", unknown, http.StatusOK, `{"status":"running"}`, noFirewall},
+		{"unknown and status unreadable is null", unknown, http.StatusForbidden, `{"detail":"Forbidden"}`, noFirewall},
+	}
+	for _, testCase := range cases {
+		apiClient, _ := managedAPIFirewallStatusServer(t, testCase.status, testCase.body)
+		model := managedClusterModel{
+			Provider: types.StringValue(client.ManagedProviderAnkraCloudK8s), ClusterID: types.StringValue("c-1"),
+			PlacementState: types.StringUnknown(), PlacementBillingNote: types.StringUnknown(), APIFirewall: testCase.planned,
+		}
+		settleManagedStatus(context.Background(), apiClient, &model)
+		if !model.APIFirewall.Equal(testCase.want) {
+			t.Errorf("%s: got %v, want %v", testCase.name, model.APIFirewall, testCase.want)
+		}
+		if model.PlacementState.IsUnknown() || model.PlacementBillingNote.IsUnknown() {
+			t.Errorf("%s: placement was left unknown", testCase.name)
+		}
+	}
+	other := managedClusterModel{
+		Provider: types.StringValue(client.ManagedProviderDOKS), ClusterID: types.StringValue("c-1"),
+		PlacementState: types.StringNull(), PlacementBillingNote: types.StringNull(), APIFirewall: unknown,
+	}
+	settleManagedStatus(context.Background(), nil, &other)
+	if !other.APIFirewall.IsNull() {
+		t.Errorf("another provider's unknown API firewall must settle to null, got %v", other.APIFirewall)
 	}
 }
