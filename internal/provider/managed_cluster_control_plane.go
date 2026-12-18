@@ -170,11 +170,13 @@ func addManagedClusterWarnings(warnings []client.ManagedClusterWarning, diagnost
 	}
 }
 
-// readManagedPlacement reads an Ankra Cloud Kubernetes control plane's
-// placement into the model. Other providers have none, so it is null. The
-// read is best-effort: a failed one keeps the recorded values, and a platform
-// that does not report placement yet reads as null.
-func readManagedPlacement(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
+// readManagedStatus reads an Ankra Cloud Kubernetes cluster's managed status
+// into the model: the control plane's placement and the API firewall. Other
+// providers have neither, so their placement is null and their API firewall
+// is left as it is. The read is best-effort: a failed one keeps the recorded
+// values, a platform that does not report placement yet reads as null, and
+// one that does not report the API firewall keeps the recorded one.
+func readManagedStatus(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
 	if model.Provider.ValueString() != client.ManagedProviderAnkraCloudK8s {
 		model.PlacementState, model.PlacementBillingNote = types.StringNull(), types.StringNull()
 		return
@@ -190,17 +192,22 @@ func readManagedPlacement(ctx context.Context, apiClient *client.Client, model *
 			model.PlacementBillingNote = optionalString(*status.Placement.BillingNote)
 		}
 	}
+	if status.APIFirewall != nil {
+		model.APIFirewall = managedAPIFirewallObject(refreshedManagedAPIFirewall(managedAPIFirewallFromObject(model.APIFirewall), status.APIFirewall))
+	}
 }
 
-// settleManagedPlacement fills, after an apply, the placement values the
-// plan left unknown and keeps the ones it knew: an apply must produce what it
-// planned, and the next read records any change.
-func settleManagedPlacement(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
-	if !model.PlacementState.IsUnknown() && !model.PlacementBillingNote.IsUnknown() {
+// settleManagedStatus fills, after an apply, the placement values and the
+// API firewall the plan left unknown and keeps the ones it knew: an apply
+// must produce what it planned, and the next read records any change. An API
+// firewall is unknown only on a create whose configuration has no
+// api_firewall, and then records what the platform reports.
+func settleManagedStatus(ctx context.Context, apiClient *client.Client, model *managedClusterModel) {
+	if !model.PlacementState.IsUnknown() && !model.PlacementBillingNote.IsUnknown() && !model.APIFirewall.IsUnknown() {
 		return
 	}
 	refreshed := *model
-	readManagedPlacement(ctx, apiClient, &refreshed)
+	readManagedStatus(ctx, apiClient, &refreshed)
 	if model.PlacementState.IsUnknown() {
 		model.PlacementState = types.StringNull()
 		if !refreshed.PlacementState.IsUnknown() {
@@ -211,6 +218,12 @@ func settleManagedPlacement(ctx context.Context, apiClient *client.Client, model
 		model.PlacementBillingNote = types.StringNull()
 		if !refreshed.PlacementBillingNote.IsUnknown() {
 			model.PlacementBillingNote = refreshed.PlacementBillingNote
+		}
+	}
+	if model.APIFirewall.IsUnknown() {
+		model.APIFirewall = types.ObjectNull(managedAPIFirewallAttributeTypes)
+		if !refreshed.APIFirewall.IsUnknown() {
+			model.APIFirewall = refreshed.APIFirewall
 		}
 	}
 }

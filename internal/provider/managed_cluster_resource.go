@@ -65,6 +65,7 @@ type managedClusterModel struct {
 	HA                   types.Bool                       `tfsdk:"ha"`
 	ClusterPlan          types.String                     `tfsdk:"cluster_plan"`
 	ProviderOptions      jsontypes.Normalized             `tfsdk:"provider_options"`
+	APIFirewall          types.Object                     `tfsdk:"api_firewall"`
 	NodePools            map[string]managedNodePoolFields `tfsdk:"node_pools"`
 	GitopsBranch         types.String                     `tfsdk:"gitops_branch"`
 	GitopsCredentialName types.String                     `tfsdk:"gitops_credential_name"`
@@ -123,12 +124,13 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 			"Changing only `control_plane` of an `ankracloud_k8s` cluster changes the tier in place; moving from " +
 			"`production` to `development` lowers the control plane's availability, and the plan warns about it. A " +
 			"platform that cannot change the tier in place fails the apply and replaces nothing. Any other change forces " +
-			"replacement.",
+			"replacement. The API firewall of an `ankracloud_k8s` cluster is the `api_firewall` attribute, not an option here.",
 		Optional:      true,
 		CustomType:    jsontypes.NormalizedType{},
 		PlanModifiers: []planmodifier.String{managedProviderOptionsModifier{}},
 		Validators:    []validator.String{managedProviderOptionsValidator{}},
 	}
+	attributes["api_firewall"] = managedAPIFirewallAttribute()
 	attributes["node_pools"] = schema.MapNestedAttribute{
 		MarkdownDescription: "The cluster's node pools, keyed by pool name; at least one (TransIP orders the cluster " +
 			"together with its first pool). Adding a key adds a pool and " +
@@ -226,12 +228,15 @@ func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ res
 
 // ValidateConfig refuses a configuration the platform would refuse: a
 // credential is required for every provider but ankracloud_k8s, a cluster
-// needs at least one node pool, and a TransIP cluster takes neither the
+// needs at least one node pool, only an ankracloud_k8s cluster that is not a
+// dev cluster takes an API firewall, and a TransIP cluster takes neither the
 // arguments TransIP has no use for nor a pool name it cannot list.
 func (clusterResource *managedClusterResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
 	var provider, credentialID types.String
 	var providerOptions jsontypes.Normalized
 	var nodePools types.Map
+	var apiFirewall types.Object
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("api_firewall"), &apiFirewall)...)
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("provider_name"), &provider)...)
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("credential_id"), &credentialID)...)
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("provider_options"), &providerOptions)...)
@@ -244,6 +249,7 @@ func (clusterResource *managedClusterResource) ValidateConfig(ctx context.Contex
 		response.Diagnostics.AddAttributeError(path.Root("provider_options"), "control_plane with dev_cluster",
 			"A dev cluster is one server with no control-plane tier; remove control_plane or dev_cluster.")
 	}
+	validateManagedAPIFirewall(provider, options, apiFirewall, &response.Diagnostics)
 	if !nodePools.IsNull() && !nodePools.IsUnknown() && len(nodePools.Elements()) == 0 {
 		response.Diagnostics.AddAttributeError(path.Root("node_pools"), "No node pools",
 			"A managed cluster needs at least one node pool.")
@@ -292,6 +298,7 @@ func (clusterResource *managedClusterResource) Create(ctx context.Context, reque
 	if options := plan.ProviderOptions.ValueString(); !plan.ProviderOptions.IsNull() && strings.TrimSpace(options) != "" {
 		createRequest.ProviderOptions = json.RawMessage(options)
 	}
+	createRequest.APIFirewall = managedAPIFirewallSetting(ctx, plan.APIFirewall, &response.Diagnostics)
 	poolCounts := map[string]int64{}
 	for _, name := range sortedPoolNames(plan.NodePools) {
 		pool := managedNodePoolCreateFromFields(ctx, name, plan.NodePools[name], &response.Diagnostics)
@@ -321,6 +328,10 @@ func (clusterResource *managedClusterResource) Create(ctx context.Context, reque
 	}
 	placementState, placementBillingNote := plan.PlacementState, plan.PlacementBillingNote
 	plan.PlacementState, plan.PlacementBillingNote = types.StringNull(), types.StringNull()
+	plannedAPIFirewall := plan.APIFirewall
+	if plan.APIFirewall.IsUnknown() {
+		plan.APIFirewall = types.ObjectNull(managedAPIFirewallAttributeTypes)
+	}
 	plannedPools := maps.Clone(plan.NodePools)
 	for name, fields := range plan.NodePools {
 		settleUnknownPoolFields(&fields, poolCounts[name])
@@ -339,7 +350,11 @@ func (clusterResource *managedClusterResource) Create(ctx context.Context, reque
 	applyClusterIdentity(&plan.State, &plan.Kind, &plan.ProjectID, apiClient, cluster)
 	clusterResource.refreshPools(ctx, apiClient, &plan, plannedPools)
 	plan.PlacementState, plan.PlacementBillingNote = placementState, placementBillingNote
-	settleManagedPlacement(ctx, apiClient, &plan)
+	plan.APIFirewall = plannedAPIFirewall
+	if plan.WaitForReady.ValueBool() {
+		warnUnreportedManagedAPIFirewall(ctx, apiClient, &plan, &response.Diagnostics)
+	}
+	settleManagedStatus(ctx, apiClient, &plan)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 }
 
@@ -531,18 +546,20 @@ func (clusterResource *managedClusterResource) Read(ctx context.Context, request
 	}
 	marker, _ := request.Private.GetKey(ctx, clusterImportedKey)
 	applyPoolListing(&state, pools, len(marker) > 0)
-	readManagedPlacement(ctx, apiClient, &state)
+	readManagedStatus(ctx, apiClient, &state)
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
 // Update changes an Ankra Cloud Kubernetes control-plane tier when
-// provider_options.control_plane alone changed, then adds the pools a new key
-// names, applies node_count and autoscaling changes, and deletes the pools
-// whose key was removed, in that order so the cluster never drops to zero
-// pools on a rename. Right after an import, the configured options are
-// adopted without a tier change and the pools the configuration does not list
-// are released rather than deleted.
+// provider_options.control_plane alone changed and its API firewall when a
+// configured api_firewall changed, then adds the pools a new key names,
+// applies node_count and autoscaling changes, and deletes the pools whose key
+// was removed, in that order so the cluster never drops to zero pools on a
+// rename. Right after an import, the configured options are adopted without a
+// tier change and the pools the configuration does not list are released
+// rather than deleted; the API firewall is read back from the platform, so a
+// configured one that differs is still applied.
 func (clusterResource *managedClusterResource) Update(ctx context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	apiClient := clusterResource.requireClient(&response.Diagnostics)
 	if apiClient == nil {
@@ -568,6 +585,13 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 		// change again on the next apply.
 		response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root("provider_options"), plan.ProviderOptions)...)
 	}
+	if plan.APIFirewall.IsNull() || plan.APIFirewall.IsUnknown() {
+		plan.APIFirewall = state.APIFirewall
+	}
+	if !changeManagedAPIFirewall(ctx, apiClient, provider, clusterID, state.APIFirewall, plan.APIFirewall, &response.Diagnostics) {
+		return
+	}
+	response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root("api_firewall"), plan.APIFirewall)...)
 	for _, name := range sortedPoolNames(plan.NodePools) {
 		if _, exists := state.NodePools[name]; exists {
 			continue
@@ -625,7 +649,7 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 					plan.DestroyMode = state.DestroyMode
 				}
 				clusterResource.refreshPools(ctx, apiClient, &plan, plan.NodePools)
-				settleManagedPlacement(ctx, apiClient, &plan)
+				settleManagedStatus(ctx, apiClient, &plan)
 				response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 				response.Diagnostics.AddError("Removed node pools were kept", fmt.Sprintf(
 					"Pool %q is not ready yet, so %s was not deleted: deleting it first would leave its workloads with "+
@@ -653,7 +677,7 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 		plan.DestroyMode = state.DestroyMode
 	}
 	clusterResource.refreshPools(ctx, apiClient, &plan, plannedPools)
-	settleManagedPlacement(ctx, apiClient, &plan)
+	settleManagedStatus(ctx, apiClient, &plan)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
 	response.Diagnostics.Append(clearClusterImported(ctx, response.Private)...)
 }

@@ -47,6 +47,12 @@ import (
 //     refuses production to development without
 //     confirm_availability_reduction, and answers 404 like a platform
 //     without the route when controlPlaneRouteMissing is set;
+//   - an Ankra Cloud Kubernetes create stores the api_firewall of its option
+//     object, off with no networks when it names none; the managed status
+//     reports it, and PUT .../api-firewall replaces it whole and answers 200
+//     with what is stored, or 400 for a private range; with
+//     apiFirewallUnsupported the create ignores it, the status leaves it out
+//     and the route answers 404, as a platform that predates it does;
 //   - the playground status keeps answering 200 for a destroyed environment,
 //     with phase "deprovisioning" and then "removed"; resizing from or to the
 //     trial is a 400.
@@ -92,6 +98,11 @@ type lanesFake struct {
 	// controlPlaneRouteMissing answers POST .../control-plane with the 404
 	// of a platform that has no such route.
 	controlPlaneRouteMissing bool
+	// apiFirewallWrites records every PUT .../api-firewall body.
+	apiFirewallWrites []map[string]any
+	// apiFirewallUnsupported makes the fake a platform that predates the API
+	// firewall.
+	apiFirewallUnsupported bool
 	// volumeConsentRequired makes a deprovision without
 	// accept_volume_data_loss=true answer 409, as the platform does for a
 	// cluster that still holds volumes the delete would remove.
@@ -120,6 +131,8 @@ type lanesFakeCluster struct {
 	setupStopped   map[string]any
 	// tier is the control-plane tier an ankracloud_k8s cluster has.
 	tier string
+	// apiFirewall is the API firewall an ankracloud_k8s cluster stores.
+	apiFirewall map[string]any
 }
 
 const lanesFakeProjectHeader = "X-Ankra-Project-Id"
@@ -564,6 +577,13 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 		if options, ok := body[provider].(map[string]any); ok && options["control_plane"] != nil {
 			cluster.tier = fmt.Sprint(options["control_plane"])
 		}
+		if provider == "ankracloud_k8s" && !fake.apiFirewallUnsupported {
+			cluster.apiFirewall = map[string]any{"enabled": false, "allowed_networks": []any{}}
+			options, _ := body[provider].(map[string]any)
+			if requested, ok := options["api_firewall"].(map[string]any); ok {
+				cluster.apiFirewall = requested
+			}
+		}
 		placement := lanesFakeProviderPlacement
 		if provider == "transip" {
 			placement = lanesFakeTransIPPlacement(body["location"])
@@ -589,7 +609,35 @@ func (fake *lanesFake) registerManagedRoutes(t *testing.T) {
 		if fake.placement != nil {
 			status["placement"] = fake.placement
 		}
+		if found.apiFirewall != nil && !fake.apiFirewallUnsupported {
+			status["api_firewall"] = found.apiFirewall
+		}
 		writeJSON(t, writer, http.StatusOK, status)
+	})
+	fake.handle("PUT /api/v1/clusters/managed/{provider}/{id}/api-firewall", func(writer http.ResponseWriter, request *http.Request) {
+		if fake.apiFirewallUnsupported {
+			writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Not Found"})
+			return
+		}
+		found := managedCluster(writer, request)
+		if found == nil {
+			return
+		}
+		var body map[string]any
+		decodeJSON(t, request, &body)
+		fake.apiFirewallWrites = append(fake.apiFirewallWrites, body)
+		networks, _ := body["allowed_networks"].([]any)
+		for _, network := range networks {
+			if strings.HasPrefix(fmt.Sprint(network), "10.") {
+				writeJSON(t, writer, http.StatusBadRequest, map[string]any{"detail": fmt.Sprintf("allowed_networks: %v is a private range", network)})
+				return
+			}
+		}
+		found.apiFirewall = map[string]any{"enabled": body["enabled"], "allowed_networks": networks}
+		if networks == nil {
+			found.apiFirewall["allowed_networks"] = []any{}
+		}
+		writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": found.id, "api_firewall": found.apiFirewall})
 	})
 	fake.handle("POST /api/v1/clusters/managed/{provider}/{id}/control-plane", func(writer http.ResponseWriter, request *http.Request) {
 		if fake.controlPlaneRouteMissing {

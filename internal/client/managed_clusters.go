@@ -168,23 +168,49 @@ type ManagedClusterCreate struct {
 	GitopsBranch         string                  `json:"gitops_branch"`
 	Provider             string                  `json:"-"`
 	ProviderOptions      json.RawMessage         `json:"-"`
+	// APIFirewall is the Kubernetes API firewall of an ankracloud_k8s
+	// cluster; it is sent as api_firewall inside the provider's option object.
+	APIFirewall *ManagedAPIFirewall `json:"-"`
 }
 
-// MarshalJSON places ProviderOptions under the provider's key.
+// MarshalJSON places ProviderOptions, with APIFirewall as its api_firewall
+// member, under the provider's key.
 func (request ManagedClusterCreate) MarshalJSON() ([]byte, error) {
 	type plain ManagedClusterCreate
 	encoded, err := json.Marshal(plain(request))
 	if err != nil {
 		return nil, err
 	}
-	if len(request.ProviderOptions) == 0 {
+	if len(request.ProviderOptions) == 0 && request.APIFirewall == nil {
 		return encoded, nil
 	}
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &members); err != nil {
 		return nil, err
 	}
-	members[request.Provider] = request.ProviderOptions
+	providerOptions := request.ProviderOptions
+	if request.APIFirewall != nil {
+		options := map[string]json.RawMessage{}
+		if len(request.ProviderOptions) > 0 {
+			if optionsError := json.Unmarshal(request.ProviderOptions, &options); optionsError != nil {
+				return nil, fmt.Errorf("provider options are not a JSON object: %w", optionsError)
+			}
+		}
+		apiFirewall, firewallError := json.Marshal(request.APIFirewall)
+		if firewallError != nil {
+			return nil, firewallError
+		}
+		if options == nil {
+			options = map[string]json.RawMessage{}
+		}
+		options["api_firewall"] = apiFirewall
+		merged, mergeError := json.Marshal(options)
+		if mergeError != nil {
+			return nil, mergeError
+		}
+		providerOptions = merged
+	}
+	members[request.Provider] = providerOptions
 	return json.Marshal(members)
 }
 
@@ -238,12 +264,32 @@ type ManagedControlPlanePlacement struct {
 	BillingNote *string  `json:"billing_note"`
 }
 
+// ManagedAPIFirewall is the firewall in front of an Ankra Cloud Kubernetes
+// cluster's API endpoint. Enabled, the endpoint accepts connections only from
+// AllowedNetworks, the cluster's own nodes and Ankra; disabled, from every
+// address. The platform stores each network in canonical CIDR form.
+type ManagedAPIFirewall struct {
+	Enabled         bool     `json:"enabled"`
+	AllowedNetworks []string `json:"allowed_networks"`
+}
+
+// MarshalJSON sends no networks as an empty list, never as null.
+func (firewall ManagedAPIFirewall) MarshalJSON() ([]byte, error) {
+	type plain ManagedAPIFirewall
+	if firewall.AllowedNetworks == nil {
+		firewall.AllowedNetworks = []string{}
+	}
+	return json.Marshal(plain(firewall))
+}
+
 // ManagedClusterStatus is the part of GET .../status the provider reads.
-// Placement is nil for every provider but ankracloud_k8s, and from a
-// platform that does not report it yet.
+// Placement and APIFirewall are nil for every provider but ankracloud_k8s,
+// and from a platform that does not report them yet. APIFirewall is also nil
+// for a dev cluster, which has none.
 type ManagedClusterStatus struct {
-	Status    string                        `json:"status"`
-	Placement *ManagedControlPlanePlacement `json:"placement"`
+	Status      string                        `json:"status"`
+	Placement   *ManagedControlPlanePlacement `json:"placement"`
+	APIFirewall *ManagedAPIFirewall           `json:"api_firewall"`
 }
 
 // GetManagedClusterStatus reads a managed cluster's provider status. A
@@ -281,6 +327,27 @@ func (client *Client) ChangeManagedControlPlane(ctx context.Context, provider, c
 		return nil, err
 	}
 	return &changed, nil
+}
+
+type managedAPIFirewallChanged struct {
+	APIFirewall *ManagedAPIFirewall `json:"api_firewall"`
+}
+
+// SetManagedAPIFirewall replaces the API firewall setting of an existing
+// Ankra Cloud Kubernetes cluster and returns what the platform stored. The
+// change is applied before the platform answers. A platform without the
+// route answers 404 like a missing cluster does, so a caller tells the two
+// apart by reading the cluster.
+func (client *Client) SetManagedAPIFirewall(ctx context.Context, provider, clusterID string, request ManagedAPIFirewall) (*ManagedAPIFirewall, error) {
+	var changed managedAPIFirewallChanged
+	requestError := client.doRequest(ctx, http.MethodPut, managedClusterPath(provider, clusterID)+"/api-firewall", request, &changed)
+	if requestError != nil {
+		return nil, requestError
+	}
+	if changed.APIFirewall == nil {
+		return nil, fmt.Errorf("the platform did not return the API firewall of cluster %s", clusterID)
+	}
+	return changed.APIFirewall, nil
 }
 
 // Managed cluster destroy modes.
