@@ -1,4 +1,5 @@
 # Never upgrade cert-manager automatically, anywhere in the organisation.
+# The platform keeps the reason given when the hold is created.
 resource "ankra_addon_fix_hold" "cert_manager" {
   chart_name     = "cert-manager"
   reason         = "Pinned until the issuer migration is done"

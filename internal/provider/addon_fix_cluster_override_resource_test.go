@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -183,6 +184,12 @@ resource "ankra_addon_fix_cluster_override" "gone" {
 
 func TestAccAddonFixHoldLifecycle(t *testing.T) {
 	fake := newAddonFixFake(t)
+	warnings := &addonFixWarnings{}
+	holdWrites := func() int {
+		return fake.requestCount("POST /api/v1/org/security/addon-autofix-policy/holds") +
+			fake.requestCount("DELETE /api/v1/org/security/addon-autofix-policy/holds/")
+	}
+	writesBeforeReason := 0
 	configuration := func(reason string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
 resource "ankra_addon_fix_hold" "cert_manager" {
@@ -199,7 +206,7 @@ resource "ankra_addon_fix_hold" "staging_redis" {
 `, reason, addonFixFakeOtherClusterID)
 	}
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		ProtoV6ProviderFactories: warnings.factories(),
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.holds) != 0 {
 				return fmt.Errorf("destroy left holds %v", fake.holds)
@@ -248,18 +255,40 @@ resource "ankra_addon_fix_hold" "staging_redis" {
 				},
 			},
 			{
-				// The platform cannot change a hold: a new reason replaces it,
-				// and the removal carries removal_reason.
+				// The platform cannot change a hold's reason: a new one changes
+				// state only, in place, with a warning; nothing is removed or
+				// created, and the platform keeps the reason given at creation.
+				PreConfig: func() {
+					warnings.reset()
+					writesBeforeReason = holdWrites()
+				},
 				Config: configuration("Pinned until the v3 migration"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("ankra_addon_fix_hold.cert_manager", "reason", "Pinned until the v3 migration"),
 					func(_ *terraform.State) error {
-						if len(fake.removalReasons) != 1 || fake.removalReasons[0] != "The v2 migration is done" {
-							return fmt.Errorf("the replacement sent removals %v", fake.removalReasons)
+						if writes := holdWrites(); writes != writesBeforeReason || len(fake.removalReasons) != 0 {
+							return fmt.Errorf("a new reason sent %d hold writes (POST or DELETE) and removals %v",
+								writes-writesBeforeReason, fake.removalReasons)
 						}
-						return nil
+						index := slices.IndexFunc(fake.holds, func(hold addonFixFakeHold) bool { return hold.ChartName == "cert-manager" })
+						if index < 0 || fake.holds[index].Reason == nil || *fake.holds[index].Reason != "Pinned until the v2 migration" {
+							return fmt.Errorf("the platform's hold changed: %+v", fake.holds)
+						}
+						return warnings.expect("The platform keeps the reason given when the hold was created; to record a new one, " +
+							"remove the hold and add it again.")
 					},
 				),
+			},
+			{
+				// Read keeps the reason in state: no change is planned again.
+				PreConfig: func() { writesBeforeReason = holdWrites() },
+				Config:    configuration("Pinned until the v3 migration"),
+				Check: func(_ *terraform.State) error {
+					if writes := holdWrites(); writes != writesBeforeReason {
+						return fmt.Errorf("an unchanged configuration sent %d hold writes", writes-writesBeforeReason)
+					}
+					return nil
+				},
 			},
 		},
 	})
@@ -270,6 +299,7 @@ resource "ankra_addon_fix_hold" "staging_redis" {
 // when the reason matches and refuses otherwise.
 func TestAccAddonFixHoldOverExistingHold(t *testing.T) {
 	fake := newAddonFixFake(t)
+	warnings := &addonFixWarnings{}
 	reason := "Held by the platform team"
 	fake.holds = []addonFixFakeHold{{
 		ID: "c0000000-0000-4000-8000-000000000001", ChartName: "redis", Reason: &reason, CreatedAt: "2026-12-18T08:00:00Z",
@@ -284,17 +314,182 @@ resource "ankra_addon_fix_hold" "redis" {
 `, reason)
 	}
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		ProtoV6ProviderFactories: warnings.factories(),
 		Steps: []resource.TestStep{
 			{
-				Config:      configuration("Mine now"),
-				ExpectError: regexp.MustCompile(`(?s)Chart already held.*c0000000-0000-4000-8000-000000000001.*Nothing was changed`),
-			},
-			{
-				Config: configuration("Held by the platform team"),
-				Check:  resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "id", "c0000000-0000-4000-8000-000000000001"),
+				// A differing reason is adopted: state keeps the configured one,
+				// with the warning, and the platform keeps its own.
+				Config: configuration("Mine now"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "id", "c0000000-0000-4000-8000-000000000001"),
+					resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "reason", "Mine now"),
+					func(_ *terraform.State) error {
+						if len(fake.holds) != 1 || *fake.holds[0].Reason != "Held by the platform team" {
+							return fmt.Errorf("adopting changed the platform's holds: %+v", fake.holds)
+						}
+						return warnings.expect("already held in this scope (hold c0000000-0000-4000-8000-000000000001)",
+							"The platform keeps the reason given when the hold was created")
+					},
+				),
 			},
 		},
+	})
+}
+
+// TestAccAddonFixHoldImportTakesThePlatformsReason: an import takes the
+// reason the platform keeps; a configuration that differs then plans an
+// in-place change of state, with the warning, not a replacement.
+func TestAccAddonFixHoldImportTakesThePlatformsReason(t *testing.T) {
+	fake := newAddonFixFake(t)
+	warnings := &addonFixWarnings{}
+	reason := "Held by the platform team"
+	fake.holds = []addonFixFakeHold{{
+		ID: "c0000000-0000-4000-8000-000000000002", ChartName: "redis", Reason: &reason, CreatedAt: "2026-12-18T08:00:00Z",
+	}}
+	configuration := fake.providerBlock() + `
+resource "ankra_addon_fix_hold" "redis" {
+  chart_name     = "redis"
+  reason         = "Ours since the import"
+  removal_reason = "No longer needed"
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: warnings.factories(),
+		Steps: []resource.TestStep{
+			{
+				Config:             configuration,
+				ResourceName:       "ankra_addon_fix_hold.redis",
+				ImportState:        true,
+				ImportStateId:      "c0000000-0000-4000-8000-000000000002",
+				ImportStatePersist: true,
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 || states[0].Attributes["reason"] != reason {
+						return fmt.Errorf("the import did not take the platform's reason: %v", states)
+					}
+					return nil
+				},
+			},
+			{
+				PreConfig: warnings.reset,
+				Config:    configuration,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "id", "c0000000-0000-4000-8000-000000000002"),
+					resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "reason", "Ours since the import"),
+					func(_ *terraform.State) error {
+						if posts := fake.requestCount("POST "); posts != 0 || len(fake.removalReasons) != 0 {
+							return fmt.Errorf("a reason after an import replaced the hold: %d POST, removals %v", posts, fake.removalReasons)
+						}
+						return warnings.expect("The platform keeps the reason given when the hold was created")
+					},
+				),
+			},
+		},
+	})
+}
+
+// TestAccAddonFixHoldKeepsTheClusterIDsSpelling: the platform answers a
+// cluster id in lower case; a configured id in upper case is the same
+// cluster and plans nothing after the apply.
+func TestAccAddonFixHoldKeepsTheClusterIDsSpelling(t *testing.T) {
+	fake := newAddonFixFake(t)
+	upper := strings.ToUpper(addonFixFakeOtherClusterID)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_addon_fix_hold" "redis" {
+  chart_name     = "redis"
+  cluster_id     = %q
+  removal_reason = "No longer needed"
+}
+`, upper),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("ankra_addon_fix_hold.redis", "cluster_id", upper),
+				func(_ *terraform.State) error {
+					if len(fake.holds) != 1 || *fake.holds[0].ClusterID != addonFixFakeOtherClusterID {
+						return fmt.Errorf("the fake did not store the id in lower case: %+v", fake.holds)
+					}
+					return nil
+				},
+			),
+		}},
+	})
+}
+
+// TestAccAddonFixDestroyWarnsWhenAnkraWouldRunIt: a plan that destroys a
+// stricter own level, or a hold, while Ankra would then upgrade the cluster
+// or chart on its own warns; the plan itself shows only a destroy.
+func TestAccAddonFixDestroyWarnsWhenAnkraWouldRunIt(t *testing.T) {
+	fake := newAddonFixFake(t)
+	fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) {
+		policy.ProductionLevel = "ankra_runs_it"
+		policy.NonProductionLevel = "ankra_runs_it"
+	})
+	warnings := &addonFixWarnings{}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: warnings.factories(),
+		CheckDestroy: func(_ *terraform.State) error {
+			return warnings.expect(
+				"Removing this own level leaves the cluster at ankra_runs_it",
+				"Removing this hold leaves cert-manager to Ankra",
+				"every cluster of a column at ankra_runs_it",
+				"Removing this hold leaves redis to Ankra",
+				"cluster "+addonFixFakeOtherClusterID,
+			)
+		},
+		Steps: []resource.TestStep{{
+			Config: fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_addon_fix_cluster_override" "payments" {
+  cluster_id     = %q
+  level          = "together"
+  removal_reason = "Payments follows the organisation again"
+}
+
+resource "ankra_addon_fix_hold" "cert_manager" {
+  chart_name     = "cert-manager"
+  removal_reason = "The issuer migration is done"
+}
+
+resource "ankra_addon_fix_hold" "staging_redis" {
+  chart_name     = "redis"
+  cluster_id     = %q
+  removal_reason = "Redis is upgraded with the rest again"
+}
+`, addonFixFakeClusterID, addonFixFakeOtherClusterID),
+			Check: func(_ *terraform.State) error {
+				if found := warnings.count("Removing this"); found != 0 {
+					return fmt.Errorf("creating warned about a removal %d times", found)
+				}
+				return nil
+			},
+		}},
+	})
+}
+
+// TestAccAddonFixClusterOverrideAdoptsStoredAnkraRunsIt: declaring the
+// ankra_runs_it a cluster's own level already is raises nothing, so it
+// needs no reason and writes nothing.
+func TestAccAddonFixClusterOverrideAdoptsStoredAnkraRunsIt(t *testing.T) {
+	fake := newAddonFixFake(t)
+	level := "ankra_runs_it"
+	fake.clusters[addonFixFakeClusterID].override = &level
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_addon_fix_cluster_override" "payments" {
+  cluster_id     = %q
+  level          = "ankra_runs_it"
+  removal_reason = "Payments follows the organisation again"
+}
+`, addonFixFakeClusterID),
+			Check: func(_ *terraform.State) error {
+				if len(fake.overrideBodies) != 0 {
+					return fmt.Errorf("adopting a stored ankra_runs_it wrote %v", fake.overrideBodies)
+				}
+				return nil
+			},
+		}},
 	})
 }
 

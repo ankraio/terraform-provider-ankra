@@ -4,8 +4,8 @@ page_title: "ankra_addon_fix_cluster_override Resource - ankra"
 subcategory: ""
 description: |-
   A cluster's own level in the organisation's Security fixes for add-ons setting (ankra security addon-fixes cluster). A cluster's own level can only make it stricter than its column of ankra_addon_fix_policy: one that asks for more is stored as asked and the column's level applies, which is_override_clamped shows. level reads back as stored, so a change made elsewhere shows as drift, and an own level removed outside Terraform is planned to be set again.
-  Setting level to ankra_runs_it needs reason: the platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at ankra_runs_it where it was not.
-  Destroy removes the cluster's own level, so it follows its column again, and sends removal_reason. While the cluster would then be at ankra_runs_it, only an organisation owner or admin can remove it.
+  Setting level to ankra_runs_it needs reason unless the cluster's own level already is ankra_runs_it: the platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at ankra_runs_it where it was not. A level must be known when planning.
+  Destroy removes the cluster's own level, so it follows its column again, and sends removal_reason. While the cluster would then be at ankra_runs_it, only an organisation owner or admin can remove it, and the plan warns that the destroy leaves the cluster there.
   Creating it over an own level stored outside Terraform with a different level is refused: import it instead. The cluster must be in the provider's project. Reading needs security.read; writing needs security.manage.
 ---
 
@@ -13,9 +13,9 @@ description: |-
 
 A cluster's own level in the organisation's **Security fixes for add-ons** setting (`ankra security addon-fixes cluster`). A cluster's own level can only make it stricter than its column of `ankra_addon_fix_policy`: one that asks for more is stored as asked and the column's level applies, which `is_override_clamped` shows. `level` reads back as stored, so a change made elsewhere shows as drift, and an own level removed outside Terraform is planned to be set again.
 
-Setting `level` to `ankra_runs_it` needs `reason`: the platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at `ankra_runs_it` where it was not.
+Setting `level` to `ankra_runs_it` needs `reason` unless the cluster's own level already is `ankra_runs_it`: the platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at `ankra_runs_it` where it was not. A level must be known when planning.
 
-Destroy removes the cluster's own level, so it follows its column again, and sends `removal_reason`. While the cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it.
+Destroy removes the cluster's own level, so it follows its column again, and sends `removal_reason`. While the cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it, and the plan warns that the destroy leaves the cluster there.
 
 Creating it over an own level stored outside Terraform with a different level is refused: import it instead. The cluster must be in the provider's project. Reading needs `security.read`; writing needs `security.manage`.
 
@@ -38,7 +38,7 @@ resource "ankra_addon_fix_cluster_override" "payments" {
 ### Required
 
 - `cluster_id` (String) Identifier of the cluster. Changing it replaces the resource.
-- `level` (String) The cluster's own level: `you_run_it` (the fix card only), `together` (Ankra prepares the upgrade and a person approves it) or `ankra_runs_it` (Ankra applies an upgrade that passed the fix proof and the breaking-change check on its own).
+- `level` (String) The cluster's own level: `you_run_it` (the fix card only), `together` (Ankra prepares the upgrade and a person approves it) or `ankra_runs_it` (Ankra is to upgrade on its own, an upgrade that passed the fix proof and the breaking-change check, inside the limits; today it runs as a trial that records what it would have done and changes nothing).
 - `removal_reason` (String) Why the cluster's own level is removed, in one line of at most 500 characters, sent only when Terraform removes it (destroy, or a replacement) and kept in the organisation's audit log. The platform refuses a removal without one. Changing it writes nothing; it only changes what a later removal sends. After an import, apply once so the configured value is recorded before a destroy.
 
 ### Optional

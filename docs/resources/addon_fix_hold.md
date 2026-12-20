@@ -4,25 +4,29 @@ page_title: "ankra_addon_fix_hold Resource - ankra"
 subcategory: ""
 description: |-
   A hold in the organisation's Security fixes for add-ons setting (ankra security addon-fixes holds): a Helm chart Ankra never upgrades on its own, across the organisation or on one cluster, whatever the levels say. The fix card still shows the upgrade.
-  The platform cannot change a hold, so a new chart_name, cluster_id or reason replaces it: the hold is removed and created again. A hold removed outside Terraform is planned to be created again. Do not use create_before_destroy: the platform answers a chart already held in the same scope with the hold already there.
-  Destroy removes the hold and sends removal_reason. While Ankra would then upgrade the chart on its own on a cluster the hold covers (for an organisation-wide hold: while either column of ankra_addon_fix_policy is ankra_runs_it), only an organisation owner or admin can remove it.
-  Creating it where the chart is already held in the same scope adopts that hold when its reason is the configured one, and is refused otherwise: import it instead. An organisation-wide hold needs a token and member that are not confined to one project; a cluster's hold needs the cluster in the provider's project. Reading needs security.read; writing needs security.manage.
+  The platform cannot change a hold. A new chart_name or cluster_id is another hold: the old one is removed, with removal_reason, and the new one created. A new reason changes Terraform's state only, with a plan warning: the platform keeps the reason given when the hold was created, and the platform, the portal and the ankra_addon_fix_policy data source keep showing it; to record a new one, remove the hold and add it again. A hold removed outside Terraform is planned to be created again.
+  Destroy removes the hold and sends removal_reason. While Ankra would then upgrade the chart on its own on a cluster the hold covers (for an organisation-wide hold: while either column of ankra_addon_fix_policy is ankra_runs_it), only an organisation owner or admin can remove it, and the plan warns that the destroy leaves the chart to Ankra.
+  Creating it where the chart is already held in the same scope adopts that hold; when its reason differs, the configured one is kept in state with the same warning. Do not use create_before_destroy with this resource: on a forced replacement (-replace or a taint) the new copy's create is answered with the hold already there, so it adopts the same hold id, and destroying the deposed copy then deletes that hold, leaving the chart not held until the next apply holds it again.
+  An organisation-wide hold needs a token and member that are not confined to one project; a cluster's hold needs the cluster in the provider's project. Reading needs security.read; writing needs security.manage.
 ---
 
 # ankra_addon_fix_hold (Resource)
 
 A hold in the organisation's **Security fixes for add-ons** setting (`ankra security addon-fixes holds`): a Helm chart Ankra never upgrades on its own, across the organisation or on one cluster, whatever the levels say. The fix card still shows the upgrade.
 
-The platform cannot change a hold, so a new `chart_name`, `cluster_id` or `reason` replaces it: the hold is removed and created again. A hold removed outside Terraform is planned to be created again. Do not use `create_before_destroy`: the platform answers a chart already held in the same scope with the hold already there.
+The platform cannot change a hold. A new `chart_name` or `cluster_id` is another hold: the old one is removed, with `removal_reason`, and the new one created. A new `reason` changes Terraform's state only, with a plan warning: the platform keeps the reason given when the hold was created, and the platform, the portal and the `ankra_addon_fix_policy` data source keep showing it; to record a new one, remove the hold and add it again. A hold removed outside Terraform is planned to be created again.
 
-Destroy removes the hold and sends `removal_reason`. While Ankra would then upgrade the chart on its own on a cluster the hold covers (for an organisation-wide hold: while either column of `ankra_addon_fix_policy` is `ankra_runs_it`), only an organisation owner or admin can remove it.
+Destroy removes the hold and sends `removal_reason`. While Ankra would then upgrade the chart on its own on a cluster the hold covers (for an organisation-wide hold: while either column of `ankra_addon_fix_policy` is `ankra_runs_it`), only an organisation owner or admin can remove it, and the plan warns that the destroy leaves the chart to Ankra.
 
-Creating it where the chart is already held in the same scope adopts that hold when its reason is the configured one, and is refused otherwise: import it instead. An organisation-wide hold needs a token and member that are not confined to one project; a cluster's hold needs the cluster in the provider's project. Reading needs `security.read`; writing needs `security.manage`.
+Creating it where the chart is already held in the same scope adopts that hold; when its reason differs, the configured one is kept in state with the same warning. Do not use `create_before_destroy` with this resource: on a forced replacement (`-replace` or a taint) the new copy's create is answered with the hold already there, so it adopts the same hold id, and destroying the deposed copy then deletes that hold, leaving the chart not held until the next apply holds it again.
+
+An organisation-wide hold needs a token and member that are not confined to one project; a cluster's hold needs the cluster in the provider's project. Reading needs `security.read`; writing needs `security.manage`.
 
 ## Example Usage
 
 ```terraform
 # Never upgrade cert-manager automatically, anywhere in the organisation.
+# The platform keeps the reason given when the hold is created.
 resource "ankra_addon_fix_hold" "cert_manager" {
   chart_name     = "cert-manager"
   reason         = "Pinned until the issuer migration is done"
@@ -42,13 +46,13 @@ resource "ankra_addon_fix_hold" "sessions_redis" {
 
 ### Required
 
-- `chart_name` (String) The Helm chart's name, in lower case: at most 250 characters of a-z, 0-9, `.`, `_` and `-`. Changing it replaces the hold.
+- `chart_name` (String) The Helm chart's name, in lower case: at most 250 characters of a-z, 0-9, `.`, `_` and `-`. Another chart is another hold: the old one is removed and the new one created.
 - `removal_reason` (String) Why the hold is removed, in one line of at most 500 characters, sent only when Terraform removes it (destroy, or a replacement) and kept in the organisation's audit log. The platform refuses a removal without one. Changing it writes nothing; it only changes what a later removal sends. After an import, apply once so the configured value is recorded before a destroy.
 
 ### Optional
 
-- `cluster_id` (String) The cluster the hold is on. Unset, the chart is held across the organisation. Changing it replaces the hold.
-- `reason` (String) Why the chart is held, at most 1000 characters, shown with the hold. Changing it replaces the hold.
+- `cluster_id` (String) The cluster the hold is on. Unset, the chart is held across the organisation. Another scope is another hold: the old one is removed and the new one created.
+- `reason` (String) Why the chart is held, at most 1000 characters, sent when the hold is created and shown with it. The platform keeps the reason given when the hold was created and cannot change it: a new value changes Terraform's state only, with a plan warning, and the platform, the portal and the `ankra_addon_fix_policy` data source keep showing the reason given at creation. To record a new one, remove the hold and add it again. After an import, it is the platform's.
 
 ### Read-Only
 

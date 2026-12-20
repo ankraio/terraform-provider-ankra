@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -421,4 +422,155 @@ data "ankra_addon_fix_policy" "staging" {
 			),
 		}},
 	})
+}
+
+// TestAccAddonFixPolicyWindowDaysInAnyOrder: state keeps a window's days in
+// Terraform's order and the platform answers them Monday first; the check
+// for a change since the refresh compares the window, not its text, so a
+// new length of a mon+fri window is written.
+func TestAccAddonFixPolicyWindowDaysInAnyOrder(t *testing.T) {
+	fake := newAddonFixFake(t)
+	configuration := func(hours int) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_addon_fix_policy" "fixes" {
+  maintenance_window = {
+    days           = ["mon", "fri"]
+    start_hour_utc = 2
+    duration_hours = %d
+  }
+}
+`, hours)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: configuration(4), Check: fake.expectPatch(1, "maintenance_window")},
+			{
+				Config: configuration(6),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					fake.expectPatch(2, "maintenance_window"),
+					func(_ *terraform.State) error {
+						if window := fake.policy.MaintenanceWindow; window == nil || window.DurationHours != 6 {
+							return fmt.Errorf("the platform holds window %+v; want 6 hours", window)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// TestAccAddonFixPolicyRefusesAChangeSinceTheRefresh: a field this apply
+// would write, changed on the platform between the plan and the apply, is
+// not overwritten: the apply is refused and nothing is written.
+func TestAccAddonFixPolicyRefusesAChangeSinceTheRefresh(t *testing.T) {
+	fake := newAddonFixFake(t)
+	configuration := func(level string) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_addon_fix_policy" "fixes" {
+  production_level = %q
+}
+`, level)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: configuration("you_run_it"), Check: fake.expectPatch(1, "production_level")},
+			{
+				Config: configuration("together"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{addonFixBeforeApply(func() {
+					fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) { policy.ProductionLevel = "ankra_runs_it" })
+				})}},
+				ExpectError: regexp.MustCompile(`(?s)Stored settings changed since the last refresh.*production_level: "ankra_runs_it" -> "you_run_it"`),
+			},
+			{
+				PreConfig: func() {
+					if len(fake.patchBodies) != 1 || fake.policy.ProductionLevel != "ankra_runs_it" {
+						t.Errorf("the refused apply wrote: %d PATCH requests, production_level %q", len(fake.patchBodies), fake.policy.ProductionLevel)
+					}
+				},
+				// The next plan sees the change and writes over it knowingly.
+				Config: configuration("together"),
+				Check:  fake.expectPatch(2, "production_level"),
+			},
+		},
+	})
+}
+
+// TestAccAddonFixPolicyCreateAfterDestroy: destroy leaves the defaults
+// stored (is_default false); creating the resource again over them is not
+// a take-over of someone's setting.
+func TestAccAddonFixPolicyCreateAfterDestroy(t *testing.T) {
+	fake := newAddonFixFake(t)
+	fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) { *policy = addonFixFakeDefaults() })
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: fake.providerBlock() + `
+resource "ankra_addon_fix_policy" "fixes" {
+  production_level = "you_run_it"
+}
+`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				fake.expectPatch(1, "production_level"),
+				resource.TestCheckResourceAttr("ankra_addon_fix_policy.fixes", "production_level", "you_run_it"),
+			),
+		}},
+	})
+}
+
+// TestAccAddonFixPolicyAdoptsStoredAnkraRunsIt: a configuration that
+// declares the ankra_runs_it the organisation already stores raises
+// nothing, so it needs no reason and writes nothing.
+func TestAccAddonFixPolicyAdoptsStoredAnkraRunsIt(t *testing.T) {
+	fake := newAddonFixFake(t)
+	fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) { policy.NonProductionLevel = "ankra_runs_it" })
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: fake.providerBlock() + `
+resource "ankra_addon_fix_policy" "fixes" {
+  non_production_level = "ankra_runs_it"
+}
+`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				fake.expectPatch(0),
+				resource.TestCheckResourceAttr("ankra_addon_fix_policy.fixes", "non_production_level", "ankra_runs_it"),
+			),
+		}},
+	})
+}
+
+// TestAccAddonFixLevelsMustBeKnownWhenPlanning: a level that is only known
+// at apply would hide from the plan whether it lets Ankra upgrade on its
+// own, so it is refused when planning.
+func TestAccAddonFixLevelsMustBeKnownWhenPlanning(t *testing.T) {
+	fake := newAddonFixFake(t)
+	for _, body := range []string{
+		`resource "ankra_addon_fix_policy" "fixes" {
+  production_level = timestamp() != "" ? "ankra_runs_it" : "together"
+  reason           = "Known only at apply"
+}`,
+		`resource "ankra_addon_fix_policy" "fixes" {
+  non_production_level = timestamp() != "" ? "ankra_runs_it" : "together"
+}`,
+		`resource "ankra_addon_fix_cluster_override" "payments" {
+  cluster_id     = "` + addonFixFakeClusterID + `"
+  level          = timestamp() != "" ? "ankra_runs_it" : "you_run_it"
+  reason         = "Known only at apply"
+  removal_reason = "Done"
+}`,
+	} {
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{{
+				Config:      fake.providerBlock() + body,
+				ExpectError: regexp.MustCompile(`(?s)Level not known when planning.*must be known when planning`),
+			}},
+		})
+	}
+	if len(fake.patchBodies) != 0 || len(fake.overrideBodies) != 0 {
+		t.Errorf("a level not known when planning was still written: %v %v", fake.patchBodies, fake.overrideBodies)
+	}
 }

@@ -159,7 +159,7 @@ func (dataSource *addonFixPolicyDataSource) Schema(_ context.Context, _ datasour
 						"id":         serviceComputedString("Identifier of the hold."),
 						"chart_name": serviceComputedString("The held chart."),
 						"cluster_id": serviceComputedString("The cluster the hold is on; null for an organisation-wide hold."),
-						"reason":     serviceComputedString("Why the chart is held, or null."),
+						"reason":     serviceComputedString("Why the chart is held, as given when the hold was created, or null."),
 						"created_at": serviceComputedString("When the hold was made (RFC 3339)."),
 						"created_by": serviceComputedString("Who made the hold."),
 					},

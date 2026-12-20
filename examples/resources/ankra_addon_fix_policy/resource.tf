@@ -1,6 +1,7 @@
-# Ankra upgrades add-ons on its own on non-production clusters, inside a
-# weekend window; production keeps a person in the loop. Fields left out
-# (here the severity floor) keep whatever is stored.
+# Ankra is to upgrade add-ons on its own on non-production clusters, inside
+# a weekend window; today it runs as a trial that records what it would have
+# done and changes nothing. Production keeps a person in the loop. Fields
+# left out (here the severity floor) keep whatever is stored.
 resource "ankra_addon_fix_policy" "fixes" {
   production_level     = "together"
   non_production_level = "ankra_runs_it"

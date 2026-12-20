@@ -104,7 +104,7 @@ Read-Only:
 - `created_at` (String) When the hold was made (RFC 3339).
 - `created_by` (String) Who made the hold.
 - `id` (String) Identifier of the hold.
-- `reason` (String) Why the chart is held, or null.
+- `reason` (String) Why the chart is held, as given when the hold was created, or null.
 
 
 <a id="nestedatt--maintenance_window"></a>

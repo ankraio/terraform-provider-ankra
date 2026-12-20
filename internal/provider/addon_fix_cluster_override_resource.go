@@ -80,10 +80,12 @@ func (overrideResource *addonFixClusterOverrideResource) Schema(_ context.Contex
 			"one that asks for more is stored as asked and the column's level applies, which `is_override_clamped` shows. " +
 			"`level` reads back as stored, so a change made elsewhere shows as drift, and an own level removed outside " +
 			"Terraform is planned to be set again.\n\n" +
-			"Setting `level` to `ankra_runs_it` needs `reason`: the platform requires one, and an organisation owner or admin, " +
-			"whenever the change leaves the cluster at `ankra_runs_it` where it was not.\n\n" +
+			"Setting `level` to `ankra_runs_it` needs `reason` unless the cluster's own level already is `ankra_runs_it`: the " +
+			"platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at " +
+			"`ankra_runs_it` where it was not. A level must be known when planning.\n\n" +
 			"Destroy removes the cluster's own level, so it follows its column again, and sends `removal_reason`. While the " +
-			"cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it.\n\n" +
+			"cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it, and the plan warns " +
+			"that the destroy leaves the cluster there.\n\n" +
 			"Creating it over an own level stored outside Terraform with a different level is refused: import it instead. " +
 			"The cluster must be in the provider's project. Reading needs `security.read`; writing needs `security.manage`.",
 		Attributes: map[string]schema.Attribute{
@@ -128,25 +130,34 @@ func (overrideResource *addonFixClusterOverrideResource) Schema(_ context.Contex
 // reason, and keeps the computed attributes when the level does not change,
 // which writes nothing.
 func (overrideResource *addonFixClusterOverrideResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
-	if request.Plan.Raw.IsNull() {
-		return
-	}
-	var plan addonFixClusterOverrideModel
-	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	var state *addonFixClusterOverrideModel
 	if !request.State.Raw.IsNull() {
 		state = &addonFixClusterOverrideModel{}
 		response.Diagnostics.Append(request.State.Get(ctx, state)...)
 	}
+	if request.Plan.Raw.IsNull() {
+		if state != nil {
+			addonFixWarnOverrideRemoval(state, &response.Diagnostics)
+		}
+		return
+	}
+	var plan addonFixClusterOverrideModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
-	isRaise := !plan.Level.IsUnknown() && plan.Level.ValueString() == client.AddonFixLevelAnkraRunsIt &&
-		(state == nil || state.Level.ValueString() != client.AddonFixLevelAnkraRunsIt)
-	if isRaise && plan.Reason.IsNull() {
+	if plan.Level.IsUnknown() {
+		response.Diagnostics.AddAttributeError(path.Root("level"), "Level not known when planning",
+			"The level must be known when planning, so the plan shows whether it lets Ankra upgrade on its own. Set level "+
+				"from a value known before apply.")
+		return
+	}
+	if plan.Level.ValueString() == client.AddonFixLevelAnkraRunsIt && plan.Reason.IsNull() &&
+		overrideResource.priorLevel(ctx, state, plan.ClusterID) != client.AddonFixLevelAnkraRunsIt {
 		response.Diagnostics.AddAttributeError(path.Root("reason"), "Reason required to let Ankra run add-on fixes",
-			"level = \"ankra_runs_it\" can let Ankra upgrade this cluster's add-ons on its own. When it does, the platform needs "+
-				"an organisation owner or admin and a one-line reason, kept in the audit log: set reason (at most 500 characters).")
+			"level = \"ankra_runs_it\" can mean Ankra is to upgrade this cluster's add-ons on its own ("+addonFixTrialToday+"). "+
+				"When it does, the platform needs an organisation owner or admin and a one-line reason, kept in the audit log: set "+
+				"reason (at most 500 characters).")
 	}
 	if state == nil || !plan.Level.Equal(state.Level) || !plan.ClusterID.Equal(state.ClusterID) {
 		return
@@ -155,6 +166,44 @@ func (overrideResource *addonFixClusterOverrideResource) ModifyPlan(ctx context.
 	plan.ClassLevel, plan.IsOverrideClamped = state.ClassLevel, state.IsOverrideClamped
 	plan.UpdatedAt, plan.UpdatedBy = state.UpdatedAt, state.UpdatedBy
 	response.Diagnostics.Append(response.Plan.Set(ctx, &plan)...)
+}
+
+// priorLevel is the cluster's own level before this change: the refreshed
+// state, or on create the level the platform stores, so adopting an own
+// level of ankra_runs_it set elsewhere raises nothing. It is empty when there
+// is none or it cannot be read.
+func (overrideResource *addonFixClusterOverrideResource) priorLevel(ctx context.Context, state *addonFixClusterOverrideModel,
+	clusterID types.String) string {
+	if state != nil {
+		return state.Level.ValueString()
+	}
+	if clusterID.IsUnknown() || clusterID.IsNull() {
+		return ""
+	}
+	var lookup diag.Diagnostics
+	apiClient := overrideResource.requireClient(&lookup)
+	if apiClient == nil {
+		return ""
+	}
+	current, readError := apiClient.GetAddonFixCluster(ctx, clusterID.ValueString())
+	if readError != nil || current.Override == nil {
+		return ""
+	}
+	return current.Override.Level
+}
+
+// addonFixWarnOverrideRemoval warns, when a plan destroys a cluster's own
+// level that is stricter than a column at ankra_runs_it, that the cluster
+// then follows that column: the plan shows only a destroy.
+func addonFixWarnOverrideRemoval(state *addonFixClusterOverrideModel, diagnostics *diag.Diagnostics) {
+	if state.ClassLevel.ValueString() != client.AddonFixLevelAnkraRunsIt || state.Level.ValueString() == client.AddonFixLevelAnkraRunsIt {
+		return
+	}
+	diagnostics.AddWarning("Removing this own level leaves the cluster at ankra_runs_it",
+		"Destroying ankra_addon_fix_cluster_override for cluster "+state.ClusterID.ValueString()+" removes its own level ("+
+			state.Level.ValueString()+"), so the cluster follows its column again, which is ankra_runs_it: Ankra is to upgrade "+
+			"its add-ons on its own ("+addonFixTrialToday+"). Only an organisation owner or admin can remove it, and "+
+			"removal_reason is kept in the audit log.")
 }
 
 func (overrideResource *addonFixClusterOverrideResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {

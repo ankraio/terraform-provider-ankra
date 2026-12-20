@@ -4,12 +4,18 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
 // addonFixFake stands in for the platform's add-on security fix routes
@@ -107,11 +113,11 @@ func newAddonFixFake(t *testing.T) *addonFixFake {
 		writer.WriteHeader(http.StatusMethodNotAllowed)
 	})
 	fake.handle("GET "+base+"/clusters/{cluster_id}", func(writer http.ResponseWriter, request *http.Request) {
-		cluster := fake.cluster(writer, request.PathValue("cluster_id"))
-		if cluster == nil {
+		clusterID := addonFixFakeID(request.PathValue("cluster_id"))
+		if fake.cluster(writer, clusterID) == nil {
 			return
 		}
-		writeJSON(t, writer, http.StatusOK, fake.clusterResponse(request.PathValue("cluster_id")))
+		writeJSON(t, writer, http.StatusOK, fake.clusterResponse(clusterID))
 	})
 	fake.handle("PUT "+base+"/clusters/{cluster_id}", fake.setOverride)
 	fake.handle("DELETE "+base+"/clusters/{cluster_id}", fake.removeOverride)
@@ -296,8 +302,14 @@ func (fake *addonFixFake) samePolicy(left, right addonFixFakePolicy) bool {
 		fake.sameWindow(left.MaintenanceWindow, right.MaintenanceWindow)
 }
 
+// addonFixFakeID is a cluster id as the platform parses it: a UUID, case
+// ignored, written back in lower case.
+func addonFixFakeID(clusterID string) string {
+	return strings.ToLower(strings.TrimSpace(clusterID))
+}
+
 func (fake *addonFixFake) cluster(writer http.ResponseWriter, clusterID string) *addonFixFakeCluster {
-	cluster, found := fake.clusters[clusterID]
+	cluster, found := fake.clusters[addonFixFakeID(clusterID)]
 	if !found {
 		fake.detail(writer, http.StatusNotFound, "Cluster not found")
 		return nil
@@ -354,7 +366,7 @@ func (fake *addonFixFake) clusterResponse(clusterID string) map[string]any {
 }
 
 func (fake *addonFixFake) setOverride(writer http.ResponseWriter, request *http.Request) {
-	clusterID := request.PathValue("cluster_id")
+	clusterID := addonFixFakeID(request.PathValue("cluster_id"))
 	cluster := fake.cluster(writer, clusterID)
 	if cluster == nil {
 		return
@@ -402,7 +414,7 @@ func (fake *addonFixFake) removalReason(writer http.ResponseWriter, request *htt
 }
 
 func (fake *addonFixFake) removeOverride(writer http.ResponseWriter, request *http.Request) {
-	clusterID := request.PathValue("cluster_id")
+	clusterID := addonFixFakeID(request.PathValue("cluster_id"))
 	cluster := fake.cluster(writer, clusterID)
 	if cluster == nil {
 		return
@@ -422,7 +434,7 @@ func (fake *addonFixFake) removeOverride(writer http.ResponseWriter, request *ht
 }
 
 func (fake *addonFixFake) listHolds(writer http.ResponseWriter, request *http.Request) {
-	clusterID := request.URL.Query().Get("cluster_id")
+	clusterID := addonFixFakeID(request.URL.Query().Get("cluster_id"))
 	if clusterID == "" {
 		writeJSON(fake.t, writer, http.StatusOK, map[string]any{"holds": append([]addonFixFakeHold{}, fake.holds...)})
 		return
@@ -449,8 +461,12 @@ func (fake *addonFixFake) createHold(writer http.ResponseWriter, request *http.R
 		fake.detail(writer, http.StatusBadRequest, "chart_name is required")
 		return
 	}
-	if create.ClusterID != nil && fake.cluster(writer, *create.ClusterID) == nil {
-		return
+	if create.ClusterID != nil {
+		lowered := addonFixFakeID(*create.ClusterID)
+		create.ClusterID = &lowered
+		if fake.cluster(writer, lowered) == nil {
+			return
+		}
 	}
 	for _, hold := range fake.holds {
 		sameScope := (hold.ClusterID == nil && create.ClusterID == nil) ||
@@ -506,4 +522,109 @@ func patchKeys(body map[string]json.RawMessage) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// addonFixWarnings records the warnings the provider hands Terraform while
+// planning and applying, so an acceptance test can check one:
+// terraform-plugin-testing checks errors only.
+type addonFixWarnings struct {
+	mutex sync.Mutex
+	seen  []string
+}
+
+func (warnings *addonFixWarnings) record(diagnostics []*tfprotov6.Diagnostic) {
+	warnings.mutex.Lock()
+	defer warnings.mutex.Unlock()
+	for _, diagnostic := range diagnostics {
+		if diagnostic != nil && diagnostic.Severity == tfprotov6.DiagnosticSeverityWarning {
+			warnings.seen = append(warnings.seen, diagnostic.Summary+": "+diagnostic.Detail)
+		}
+	}
+}
+
+// reset forgets what was recorded so far.
+func (warnings *addonFixWarnings) reset() {
+	warnings.mutex.Lock()
+	defer warnings.mutex.Unlock()
+	warnings.seen = nil
+}
+
+// count is how many recorded warnings contain text.
+func (warnings *addonFixWarnings) count(text string) int {
+	warnings.mutex.Lock()
+	defer warnings.mutex.Unlock()
+	found := 0
+	for _, warning := range warnings.seen {
+		if strings.Contains(warning, text) {
+			found++
+		}
+	}
+	return found
+}
+
+// expect checks that a recorded warning contains each of texts.
+func (warnings *addonFixWarnings) expect(texts ...string) error {
+	for _, text := range texts {
+		if warnings.count(text) == 0 {
+			warnings.mutex.Lock()
+			seen := append([]string(nil), warnings.seen...)
+			warnings.mutex.Unlock()
+			return fmt.Errorf("no warning said %q; warnings: %q", text, seen)
+		}
+	}
+	return nil
+}
+
+// factories is testAccProtoV6ProviderFactories with the warnings recorded.
+func (warnings *addonFixWarnings) factories() map[string]func() (tfprotov6.ProviderServer, error) {
+	return map[string]func() (tfprotov6.ProviderServer, error){
+		"ankra": func() (tfprotov6.ProviderServer, error) {
+			server, serverError := providerserver.NewProtocol6WithError(New("test")())()
+			if serverError != nil {
+				return nil, serverError
+			}
+			return addonFixRecordingServer{ProviderServer: server, warnings: warnings}, nil
+		},
+	}
+}
+
+type addonFixRecordingServer struct {
+	tfprotov6.ProviderServer
+	warnings *addonFixWarnings
+}
+
+func (server addonFixRecordingServer) PlanResourceChange(ctx context.Context, request *tfprotov6.PlanResourceChangeRequest) (*tfprotov6.PlanResourceChangeResponse, error) {
+	response, planError := server.ProviderServer.PlanResourceChange(ctx, request)
+	if response != nil {
+		server.warnings.record(response.Diagnostics)
+	}
+	return response, planError
+}
+
+func (server addonFixRecordingServer) ApplyResourceChange(ctx context.Context, request *tfprotov6.ApplyResourceChangeRequest) (*tfprotov6.ApplyResourceChangeResponse, error) {
+	response, applyError := server.ProviderServer.ApplyResourceChange(ctx, request)
+	if response != nil {
+		server.warnings.record(response.Diagnostics)
+	}
+	return response, applyError
+}
+
+// addonFixBeforeApply is a pre-apply plan check that changes the fake
+// between the plan and the apply of a step: the testing framework applies
+// the saved plan without refreshing, as `terraform apply plan.tfplan` does.
+type addonFixBeforeApply func()
+
+func (change addonFixBeforeApply) CheckPlan(_ context.Context, _ plancheck.CheckPlanRequest, _ *plancheck.CheckPlanResponse) {
+	change()
+}
+
+// requestCount is how many served requests start with prefix ("POST /api/...").
+func (fake *addonFixFake) requestCount(prefix string) int {
+	count := 0
+	for _, served := range fake.served() {
+		if strings.HasPrefix(served, prefix) {
+			count++
+		}
+	}
+	return count
 }

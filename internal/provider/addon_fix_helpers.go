@@ -22,7 +22,8 @@ import (
 // addonFixConsentHint says who may let Ankra upgrade add-ons on its own; a
 // 403 from the add-on fix routes that is not a missing permission is one of
 // these rules.
-const addonFixConsentHint = "Letting Ankra upgrade add-ons on its own is the organisation's consent. Raising a column to " +
+const addonFixConsentHint = "Letting Ankra upgrade add-ons on its own (ankra_runs_it; " + addonFixTrialToday + ") is the " +
+	"organisation's consent. Raising a column to " +
 	"ankra_runs_it, loosening a limit while a column is ankra_runs_it, and removing a hold or a cluster's own level " +
 	"when Ankra would then upgrade those add-ons on its own need an organisation owner or admin, through a token that " +
 	"carries organisation.manage when it is a scoped token. A token or member confined to one project cannot change the " +

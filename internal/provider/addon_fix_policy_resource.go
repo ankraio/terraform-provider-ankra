@@ -101,9 +101,14 @@ func (policyResource *addonFixPolicyResource) Metadata(_ context.Context, reques
 	response.TypeName = request.ProviderTypeName + "_addon_fix_policy"
 }
 
+// addonFixTrialToday says what ankra_runs_it does today, in the words the
+// CLI uses (ankra-cli v0.114.1): the automatic lane runs as a trial.
+const addonFixTrialToday = "today it runs as a trial that records what it would have done and changes nothing"
+
 // addonFixLevelDescription explains the three levels.
 const addonFixLevelDescription = "`you_run_it` (the fix card only), `together` (Ankra prepares the upgrade and a person approves it) " +
-	"or `ankra_runs_it` (Ankra applies an upgrade that passed the fix proof and the breaking-change check on its own)"
+	"or `ankra_runs_it` (Ankra is to upgrade on its own, an upgrade that passed the fix proof and the breaking-change check, " +
+	"inside the limits; " + addonFixTrialToday + ")"
 
 func (policyResource *addonFixPolicyResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	optionalLevel := func(description string) schema.StringAttribute {
@@ -119,13 +124,17 @@ func (policyResource *addonFixPolicyResource) Schema(_ context.Context, _ resour
 		MarkdownDescription: "The organisation's **Security fixes for add-ons** setting (`ankra security addon-fixes`): who upgrades a " +
 			"Helm add-on to the release that clears its vulnerabilities, for production clusters (with every cluster nobody " +
 			"confirmed as non-production) and for confirmed non-production clusters, and the limits Ankra keeps to when it " +
-			"upgrades on its own. There is one setting per organisation, so declare this resource at most once. It belongs to " +
+			"is to upgrade on its own (" + addonFixTrialToday + "). There is one setting per organisation, so declare this " +
+			"resource at most once. It belongs to " +
 			"the organisation, not to a project, so it needs no provider `project_id`.\n\n" +
 			"**Only what the configuration sets is written.** Every write names only the fields the configuration sets (a " +
 			"merge patch), so a field it leaves out keeps what the portal, the CLI or anything else stored, and reads back " +
 			"without a plan. Removing a field from the configuration stops managing it and leaves its value. Creating the " +
 			"resource while the organisation stores a setting whose configured fields differ is refused: import it first, so " +
-			"the plan shows each change. An apply is refused when a field it would write changed since the last refresh.\n\n" +
+			"the plan shows each change. An apply reads the setting again just before it writes and is refused when a field " +
+			"it would write changed since the last refresh. That read and the write are two requests, so a change made in the " +
+			"moment between them is not caught; the platform applies the write under the organisation's lock and to the " +
+			"fields it names only.\n\n" +
 			"**Raising a column to `ankra_runs_it` is the organisation's consent.** Only an organisation owner or admin can make " +
 			"it, through a token that carries `organisation.manage` when it is a scoped token, and it needs `reason`, one line " +
 			"the platform keeps in the audit log: a plan that raises a column without one is refused. Loosening a limit while a " +
@@ -293,25 +302,49 @@ func (policyResource *addonFixPolicyResource) ModifyPlan(ctx context.Context, re
 	if response.Diagnostics.HasError() {
 		return
 	}
+	var config addonFixPolicyModel
+	response.Diagnostics.Append(request.Config.Get(ctx, &config)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	plan.MaintenanceWindow = addonFixCompleteWindow(ctx, plan.MaintenanceWindow, &response.Diagnostics)
-	for _, column := range []struct {
-		name    string
-		planned types.String
-		stored  func(model *addonFixPolicyModel) types.String
+	columns := []struct {
+		name       string
+		configured types.String
+		planned    types.String
+		prior      func(model *addonFixPolicyModel) types.String
 	}{
-		{"production_level", plan.ProductionLevel, func(model *addonFixPolicyModel) types.String { return model.ProductionLevel }},
-		{"non_production_level", plan.NonProductionLevel, func(model *addonFixPolicyModel) types.String { return model.NonProductionLevel }},
-	} {
+		{"production_level", config.ProductionLevel, plan.ProductionLevel,
+			func(model *addonFixPolicyModel) types.String { return model.ProductionLevel }},
+		{"non_production_level", config.NonProductionLevel, plan.NonProductionLevel,
+			func(model *addonFixPolicyModel) types.String { return model.NonProductionLevel }},
+	}
+	for _, column := range columns {
+		if column.configured.IsUnknown() {
+			response.Diagnostics.AddAttributeError(path.Root(column.name), "Level not known when planning",
+				"The level must be known when planning, so the plan shows whether it lets Ankra upgrade on its own. Set "+
+					column.name+" from a value known before apply.")
+		}
+	}
+	// The level before this change: the refreshed state, or on create what
+	// the platform stores now, read only when a column is planned to
+	// ankra_runs_it without a reason.
+	prior := state
+	for _, column := range columns {
 		if column.planned.IsUnknown() || column.planned.ValueString() != client.AddonFixLevelAnkraRunsIt || !plan.Reason.IsNull() {
 			continue
 		}
-		if state != nil && column.stored(state).ValueString() == client.AddonFixLevelAnkraRunsIt {
+		if prior == nil {
+			prior = policyResource.storedForPlan(ctx)
+		}
+		if prior != nil && column.prior(prior).ValueString() == client.AddonFixLevelAnkraRunsIt {
 			continue
 		}
 		response.Diagnostics.AddAttributeError(path.Root("reason"), "Reason required to let Ankra run add-on fixes",
-			fmt.Sprintf("%s = \"ankra_runs_it\" lets Ankra upgrade add-ons on its own on every cluster the column covers. That is "+
-				"the organisation's consent: set reason to one line (at most 500 characters) saying why. The platform keeps it in "+
-				"the audit log and refuses the change without one. Only an organisation owner or admin can make this change.", column.name))
+			fmt.Sprintf("%s = \"ankra_runs_it\" means Ankra is to upgrade add-ons on its own on every cluster the column covers "+
+				"(%s). That is the organisation's consent: set reason to one line (at most 500 characters) saying why. The "+
+				"platform keeps it in the audit log and refuses the change without one. Only an organisation owner or admin can "+
+				"make this change.", column.name, addonFixTrialToday))
 	}
 	if state != nil && addonFixStoredFieldsEqual(&plan, state) {
 		plan.IsDefault = state.IsDefault
@@ -319,6 +352,26 @@ func (policyResource *addonFixPolicyResource) ModifyPlan(ctx context.Context, re
 		plan.UpdatedBy = state.UpdatedBy
 	}
 	response.Diagnostics.Append(response.Plan.Set(ctx, &plan)...)
+}
+
+// storedForPlan reads the setting the platform stores, for a plan that
+// has no state to compare with. It answers nil when it cannot read it, and
+// the plan then treats the change as a raise.
+func (policyResource *addonFixPolicyResource) storedForPlan(ctx context.Context) *addonFixPolicyModel {
+	var lookup diag.Diagnostics
+	apiClient := policyResource.requireOrganisationClient(&lookup)
+	if apiClient == nil {
+		return nil
+	}
+	current, readError := apiClient.GetAddonFixSetting(ctx)
+	if readError != nil {
+		return nil
+	}
+	stored := addonFixPolicyModelFrom(ctx, current, &lookup)
+	if lookup.HasError() {
+		return nil
+	}
+	return &stored
 }
 
 // addonFixCompleteWindow fills any_time, left out beside a window, with
@@ -381,7 +434,10 @@ func (policyResource *addonFixPolicyResource) Create(ctx context.Context, reques
 			names = append(names, field.name)
 		}
 	}
-	if !current.IsDefault && refuseCreateOverStoredSettings(&response.Diagnostics, addonFixPolicySubject,
+	// A setting that equals the defaults, as destroy leaves it, holds nothing
+	// a create would take over.
+	isDefault := current.IsDefault || addonFixPoliciesEqual(current.AddonFixPolicy, addonFixDefaultsOf(current))
+	if !isDefault && refuseCreateOverStoredSettings(&response.Diagnostics, addonFixPolicySubject,
 		"terraform import <address> "+addonFixPolicyID, changes) {
 		return
 	}
@@ -464,8 +520,10 @@ func (policyResource *addonFixPolicyResource) Update(ctx context.Context, reques
 	}
 	var changes storedSettingChanges
 	for _, field := range addonFixPolicyFields {
-		if slices.Contains(names, field.name) {
-			changes.add(field.name, field.value(&stored).String(), field.value(&state).String())
+		// Equal, not the text: a set's text follows its order, and state
+		// holds the window's days in another order than the platform answers.
+		if inStore, inState := field.value(&stored), field.value(&state); slices.Contains(names, field.name) && !inStore.Equal(inState) {
+			changes.add(field.name, inStore.String(), inState.String())
 		}
 	}
 	if refuseUpdateOverChangedSettings(&response.Diagnostics, addonFixPolicySubject, changes) {
@@ -518,10 +576,7 @@ func (policyResource *addonFixPolicyResource) Delete(ctx context.Context, _ reso
 		response.Diagnostics.AddError("Unable to read the add-on security fix setting", addonFixErrorText(readError, ""))
 		return
 	}
-	defaults := current.Defaults
-	if defaults.ProductionLevel == "" {
-		defaults = client.AddonFixDefaultPolicy()
-	}
+	defaults := addonFixDefaultsOf(current)
 	if current.IsDefault || addonFixPoliciesEqual(current.AddonFixPolicy, defaults) {
 		return
 	}
@@ -542,6 +597,15 @@ func (policyResource *addonFixPolicyResource) Delete(ctx context.Context, _ reso
 // ImportState accepts any identifier; the organisation has one setting.
 func (policyResource *addonFixPolicyResource) ImportState(ctx context.Context, _ resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root("id"), addonFixPolicyID)...)
+}
+
+// addonFixDefaultsOf is the platform's defaults as it answered them, or
+// the known defaults for an answer without them.
+func addonFixDefaultsOf(setting *client.AddonFixSetting) client.AddonFixPolicy {
+	if setting.Defaults.ProductionLevel == "" {
+		return client.AddonFixDefaultPolicy()
+	}
+	return setting.Defaults
 }
 
 // addonFixPatchFor is the patch that writes the named fields of plan.
