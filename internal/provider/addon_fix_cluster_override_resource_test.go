@@ -32,7 +32,7 @@ resource "ankra_addon_fix_cluster_override" "payments" {
 `, addonFixFakeClusterID, level, removalReason, reasonLine)
 	}
 	address := "ankra_addon_fix_cluster_override.payments"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.clusters[addonFixFakeClusterID].override != nil {
@@ -143,7 +143,7 @@ resource "ankra_addon_fix_cluster_override" "payments" {
 }
 `, addonFixFakeClusterID, level)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -167,7 +167,7 @@ resource "ankra_addon_fix_cluster_override" "payments" {
 // see is an error that says what to do, never a silent drop from state.
 func TestAccAddonFixClusterOverrideOutOfScope(t *testing.T) {
 	fake := newAddonFixFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -205,7 +205,7 @@ resource "ankra_addon_fix_hold" "staging_redis" {
 }
 `, reason, addonFixFakeOtherClusterID)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.holds) != 0 {
@@ -313,7 +313,7 @@ resource "ankra_addon_fix_hold" "redis" {
 }
 `, reason)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -350,7 +350,7 @@ resource "ankra_addon_fix_hold" "redis" {
   removal_reason = "No longer needed"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		Steps: []resource.TestStep{
 			{
@@ -390,7 +390,7 @@ resource "ankra_addon_fix_hold" "redis" {
 func TestAccAddonFixHoldKeepsTheClusterIDsSpelling(t *testing.T) {
 	fake := newAddonFixFake(t)
 	upper := strings.ToUpper(addonFixFakeOtherClusterID)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -423,7 +423,7 @@ func TestAccAddonFixDestroyWarnsWhenAnkraWouldRunIt(t *testing.T) {
 		policy.NonProductionLevel = "ankra_runs_it"
 	})
 	warnings := &addonFixWarnings{}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		CheckDestroy: func(_ *terraform.State) error {
 			return warnings.expect(
@@ -470,7 +470,7 @@ func TestAccAddonFixClusterOverrideAdoptsStoredAnkraRunsIt(t *testing.T) {
 	fake := newAddonFixFake(t)
 	level := "ankra_runs_it"
 	fake.clusters[addonFixFakeClusterID].override = &level
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -492,6 +492,7 @@ resource "ankra_addon_fix_cluster_override" "payments" {
 
 func TestAccAddonFixOverrideAndHoldPlanTimeValidation(t *testing.T) {
 	fake := newAddonFixFake(t)
+	steps := []resource.TestStep{}
 	for _, check := range []struct {
 		body string
 		want string
@@ -529,14 +530,12 @@ func TestAccAddonFixOverrideAndHoldPlanTimeValidation(t *testing.T) {
   removal_reason = ""
 }`, "Blank reason"},
 	} {
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-			Steps: []resource.TestStep{{
-				Config:      fake.providerBlock() + check.body,
-				ExpectError: regexp.MustCompile(check.want),
-			}},
+		steps = append(steps, resource.TestStep{
+			Config:      fake.providerBlock() + check.body,
+			ExpectError: regexp.MustCompile(check.want),
 		})
 	}
+	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 	if served := fake.served(); len(served) != 0 {
 		t.Errorf("plan-time refusals still sent %v", served)
 	}
@@ -565,7 +564,7 @@ resource "ankra_addon_fix_cluster_override" "careful" {
 }
 `, chart, clusterID)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		Steps: []resource.TestStep{
 			{Config: configuration("cert-manager", addonFixFakeClusterID)},
@@ -605,7 +604,7 @@ resource "ankra_addon_fix_hold" "staging_redis" {
   removal_reason = "Redis is upgraded with the rest again"
 }
 `, addonFixFakeOtherClusterID)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.holds) != 0 {
@@ -630,7 +629,7 @@ resource "ankra_addon_fix_hold" "staging_redis" {
 func TestAccAddonFixDestroyWarnsNothingWithoutAnkraRunsIt(t *testing.T) {
 	fake := newAddonFixFake(t)
 	warnings := &addonFixWarnings{}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: warnings.factories(),
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.holds) != 0 || fake.clusters[addonFixFakeClusterID].override != nil {

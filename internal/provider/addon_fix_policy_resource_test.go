@@ -56,7 +56,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 }
 `
 	address := "ankra_addon_fix_policy.fixes"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if !fake.samePolicy(fake.policy, addonFixFakeDefaults()) {
@@ -163,7 +163,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 `, upgrades, reasonLine)
 	}
 	address := "ankra_addon_fix_policy.fixes"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.policy.NonProductionLevel != "together" {
@@ -216,7 +216,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 func TestAccAddonFixPolicyRefusalsReadClearly(t *testing.T) {
 	fake := newAddonFixFake(t)
 	fake.isAdmin = false
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -250,7 +250,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 }
 `, level)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -273,7 +273,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 func TestAccAddonFixPolicyMaintenanceWindow(t *testing.T) {
 	fake := newAddonFixFake(t)
 	address := "ankra_addon_fix_policy.fixes"
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -329,7 +329,7 @@ func TestAccAddonFixPolicyNeedsNoProject(t *testing.T) {
 		"platform": "11111111-1111-4111-8111-111111111111",
 		"shop":     "22222222-2222-4222-8222-222222222222",
 	}, &listings)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -345,6 +345,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 
 func TestAccAddonFixPolicyPlanTimeValidation(t *testing.T) {
 	fake := newAddonFixFake(t)
+	steps := []resource.TestStep{}
 	for _, check := range []struct {
 		body string
 		want string
@@ -366,14 +367,12 @@ func TestAccAddonFixPolicyPlanTimeValidation(t *testing.T) {
 		{`maintenance_window = { days = ["mon"], start_hour_utc = 2 }`, "Incomplete maintenance window"},
 		{`maintenance_window = { any_time = false }`, "Incomplete maintenance window"},
 	} {
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-			Steps: []resource.TestStep{{
-				Config:      fake.providerBlock() + "resource \"ankra_addon_fix_policy\" \"fixes\" {\n" + check.body + "\n}\n",
-				ExpectError: regexp.MustCompile(check.want),
-			}},
+		steps = append(steps, resource.TestStep{
+			Config:      fake.providerBlock() + "resource \"ankra_addon_fix_policy\" \"fixes\" {\n" + check.body + "\n}\n",
+			ExpectError: regexp.MustCompile(check.want),
 		})
 	}
+	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 	if served := fake.served(); len(served) != 0 {
 		t.Errorf("plan-time refusals still sent %v", served)
 	}
@@ -394,7 +393,7 @@ func TestAccAddonFixPolicyDataSource(t *testing.T) {
 		{ID: "b0000000-0000-4000-8000-000000000001", ChartName: "cert-manager", Reason: &reason, CreatedAt: "2026-12-19T09:00:00Z"},
 		{ID: "b0000000-0000-4000-8000-000000000002", ChartName: "redis", ClusterID: &clusterID, CreatedAt: "2026-12-19T09:30:00Z"},
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -441,7 +440,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 }
 `, hours)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration(4), Check: fake.expectPatch(1, "maintenance_window")},
@@ -473,7 +472,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 }
 `, level)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration("you_run_it"), Check: fake.expectPatch(1, "production_level")},
@@ -504,7 +503,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 func TestAccAddonFixPolicyCreateAfterDestroy(t *testing.T) {
 	fake := newAddonFixFake(t)
 	fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) { *policy = addonFixFakeDefaults() })
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -526,7 +525,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 func TestAccAddonFixPolicyAdoptsStoredAnkraRunsIt(t *testing.T) {
 	fake := newAddonFixFake(t)
 	fake.storeOutsideTerraform(func(policy *addonFixFakePolicy) { policy.NonProductionLevel = "ankra_runs_it" })
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -547,6 +546,7 @@ resource "ankra_addon_fix_policy" "fixes" {
 // own, so it is refused when planning.
 func TestAccAddonFixLevelsMustBeKnownWhenPlanning(t *testing.T) {
 	fake := newAddonFixFake(t)
+	steps := []resource.TestStep{}
 	for _, body := range []string{
 		`resource "ankra_addon_fix_policy" "fixes" {
   production_level = timestamp() != "" ? "ankra_runs_it" : "together"
@@ -562,14 +562,12 @@ func TestAccAddonFixLevelsMustBeKnownWhenPlanning(t *testing.T) {
   removal_reason = "Done"
 }`,
 	} {
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-			Steps: []resource.TestStep{{
-				Config:      fake.providerBlock() + body,
-				ExpectError: regexp.MustCompile(`(?s)Level not known when planning.*must be known when planning`),
-			}},
+		steps = append(steps, resource.TestStep{
+			Config:      fake.providerBlock() + body,
+			ExpectError: regexp.MustCompile(`(?s)Level not known when planning.*must be known when planning`),
 		})
 	}
+	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 	if len(fake.patchBodies) != 0 || len(fake.overrideBodies) != 0 {
 		t.Errorf("a level not known when planning was still written: %v %v", fake.patchBodies, fake.overrideBodies)
 	}
