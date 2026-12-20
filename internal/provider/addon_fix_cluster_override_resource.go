@@ -84,8 +84,9 @@ func (overrideResource *addonFixClusterOverrideResource) Schema(_ context.Contex
 			"platform requires one, and an organisation owner or admin, whenever the change leaves the cluster at " +
 			"`ankra_runs_it` where it was not. A level must be known when planning.\n\n" +
 			"Destroy removes the cluster's own level, so it follows its column again, and sends `removal_reason`. While the " +
-			"cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it, and the plan warns " +
-			"that the destroy leaves the cluster there.\n\n" +
+			"cluster would then be at `ankra_runs_it`, only an organisation owner or admin can remove it, and a plan that " +
+			"removes it, by a destroy or by `cluster_id` moving to another cluster, warns that the cluster is then left " +
+			"there.\n\n" +
 			"Creating it over an own level stored outside Terraform with a different level is refused: import it instead. " +
 			"The cluster must be in the provider's project. Reading needs `security.read`; writing needs `security.manage`.",
 		Attributes: map[string]schema.Attribute{
@@ -146,6 +147,11 @@ func (overrideResource *addonFixClusterOverrideResource) ModifyPlan(ctx context.
 	if response.Diagnostics.HasError() {
 		return
 	}
+	if state != nil && !plan.ClusterID.Equal(state.ClusterID) {
+		// Another cluster replaces the resource, which removes this
+		// cluster's own level.
+		addonFixWarnOverrideRemoval(state, &response.Diagnostics)
+	}
 	if plan.Level.IsUnknown() {
 		response.Diagnostics.AddAttributeError(path.Root("level"), "Level not known when planning",
 			"The level must be known when planning, so the plan shows whether it lets Ankra upgrade on its own. Set level "+
@@ -192,16 +198,18 @@ func (overrideResource *addonFixClusterOverrideResource) priorLevel(ctx context.
 	return current.Override.Level
 }
 
-// addonFixWarnOverrideRemoval warns, when a plan destroys a cluster's own
-// level that is stricter than a column at ankra_runs_it, that the cluster
-// then follows that column: the plan shows only a destroy.
+// addonFixWarnOverrideRemoval warns, when a plan removes a cluster's own
+// level that is stricter than a column at ankra_runs_it (a destroy, or
+// cluster_id moving to another cluster), that the cluster then follows that
+// column: the plan shows only a destroy or a replacement.
 func addonFixWarnOverrideRemoval(state *addonFixClusterOverrideModel, diagnostics *diag.Diagnostics) {
 	if state.ClassLevel.ValueString() != client.AddonFixLevelAnkraRunsIt || state.Level.ValueString() == client.AddonFixLevelAnkraRunsIt {
 		return
 	}
 	diagnostics.AddWarning("Removing this own level leaves the cluster at ankra_runs_it",
-		"Destroying ankra_addon_fix_cluster_override for cluster "+state.ClusterID.ValueString()+" removes its own level ("+
-			state.Level.ValueString()+"), so the cluster follows its column again, which is ankra_runs_it: Ankra is to upgrade "+
+		"This plan removes the own level ("+state.Level.ValueString()+") of cluster "+state.ClusterID.ValueString()+" (a "+
+			"destroy, or cluster_id moving to another cluster), so that cluster follows its column again, which is "+
+			"ankra_runs_it: Ankra is to upgrade "+
 			"its add-ons on its own ("+addonFixTrialToday+"). Only an organisation owner or admin can remove it, and "+
 			"removal_reason is kept in the audit log.")
 }

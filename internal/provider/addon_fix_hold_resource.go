@@ -76,10 +76,12 @@ func (holdResource *addonFixHoldResource) Schema(_ context.Context, _ resource.S
 			"removed outside Terraform is planned to be created again.\n\n" +
 			"Destroy removes the hold and sends `removal_reason`. While Ankra would then upgrade the chart on its own on a " +
 			"cluster the hold covers (for an organisation-wide hold: while either column of `ankra_addon_fix_policy` is " +
-			"`ankra_runs_it`), only an organisation owner or admin can remove it, and the plan warns that the destroy leaves " +
-			"the chart to Ankra.\n\n" +
-			"Creating it where the chart is already held in the same scope adopts that hold; when its reason differs, the " +
-			"configured one is kept in state with the same warning. Do not use `create_before_destroy` with this resource: on " +
+			"`ankra_runs_it`), only an organisation owner or admin can remove it. A plan that removes the hold, by a destroy " +
+			"or by another chart or cluster replacing it, warns when the chart is then left to Ankra, and warns that it could " +
+			"not check when it cannot read the setting.\n\n" +
+			"Creating it where the chart is already held in the same scope adopts that hold when its reason is the configured " +
+			"one, and is refused otherwise, so a hold made elsewhere is never taken over: import it instead. Do not use " +
+			"`create_before_destroy` with this resource: on " +
 			"a forced replacement (`-replace` or a taint) the new copy's create is answered with the hold already there, so it " +
 			"adopts the same hold id, and destroying the deposed copy then deletes that hold, leaving the chart not held " +
 			"until the next apply holds it again.\n\n" +
@@ -141,9 +143,10 @@ func (holdResource *addonFixHoldResource) holdClient(clusterID types.String, dia
 	return holdResource.requireClient(diagnostics)
 }
 
-// ModifyPlan warns that a new reason changes state only, and that
-// destroying a hold whose chart Ankra would then upgrade on its own leaves
-// it to Ankra: the plan itself shows only an update or a destroy.
+// ModifyPlan warns that a new reason changes state only, and that removing
+// a hold whose chart Ankra would then upgrade on its own leaves it to Ankra,
+// whether a destroy or a replacement (another chart or cluster) removes it:
+// the plan itself shows only an update, a destroy or a replacement.
 func (holdResource *addonFixHoldResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
 	if request.State.Raw.IsNull() {
 		return
@@ -162,8 +165,12 @@ func (holdResource *addonFixHoldResource) ModifyPlan(ctx context.Context, reques
 	if response.Diagnostics.HasError() {
 		return
 	}
-	isSameHold := plan.ChartName.Equal(state.ChartName) && plan.ClusterID.Equal(state.ClusterID)
-	if isSameHold && !plan.Reason.IsUnknown() && !plan.Reason.Equal(state.Reason) {
+	if !plan.ChartName.Equal(state.ChartName) || !plan.ClusterID.Equal(state.ClusterID) {
+		// Another chart or scope replaces the hold, which removes this one.
+		holdResource.warnRemoval(ctx, &state, &response.Diagnostics)
+		return
+	}
+	if !plan.Reason.IsUnknown() && !plan.Reason.Equal(state.Reason) {
 		response.Diagnostics.AddAttributeWarning(path.Root("reason"), addonFixHoldReasonSummary, addonFixHoldReasonDetail)
 	}
 }
@@ -171,27 +178,41 @@ func (holdResource *addonFixHoldResource) ModifyPlan(ctx context.Context, reques
 // warnRemoval warns when removing the hold leaves its chart to Ankra, by the
 // platform's rule: a cluster's hold while that cluster's level is
 // ankra_runs_it and no other hold of the chart covers it; an
-// organisation-wide hold while either column is ankra_runs_it. A read that
-// fails gives no warning; the platform still refuses a removal the caller
-// may not make.
+// organisation-wide hold while either column is ankra_runs_it. When it
+// cannot read what it needs, it warns that it could not check.
 func (holdResource *addonFixHoldResource) warnRemoval(ctx context.Context, state *addonFixHoldModel, diagnostics *diag.Diagnostics) {
+	chart := state.ChartName.ValueString()
+	couldNotCheck := func(why string) {
+		diagnostics.AddWarning("Could not check whether removing this hold leaves "+chart+" to Ankra",
+			"This plan removes the hold on "+chart+" (a destroy, or another chart or cluster replacing it), and the provider "+
+				"could not read whether Ankra would then upgrade "+chart+" on its own: "+why+" Only an organisation owner or admin "+
+				"can remove a hold while Ankra would then upgrade the chart on its own ("+addonFixTrialToday+"); the platform "+
+				"checks that when the hold is removed.")
+	}
 	var lookup diag.Diagnostics
 	apiClient := holdResource.holdClient(state.ClusterID, &lookup)
 	if apiClient == nil {
+		couldNotCheck(addonFixDiagnosticsText(lookup))
 		return
 	}
-	chart := state.ChartName.ValueString()
 	where := ""
 	if state.ClusterID.IsNull() {
 		setting, readError := apiClient.GetAddonFixSetting(ctx)
-		if readError != nil || (setting.ProductionLevel != client.AddonFixLevelAnkraRunsIt &&
-			setting.NonProductionLevel != client.AddonFixLevelAnkraRunsIt) {
+		if readError != nil {
+			couldNotCheck(addonFixErrorText(readError, ""))
+			return
+		}
+		if setting.ProductionLevel != client.AddonFixLevelAnkraRunsIt && setting.NonProductionLevel != client.AddonFixLevelAnkraRunsIt {
 			return
 		}
 		where = "every cluster of a column at ankra_runs_it"
 	} else {
 		cluster, readError := apiClient.GetAddonFixCluster(ctx, state.ClusterID.ValueString())
-		if readError != nil || cluster.Effective.Level != client.AddonFixLevelAnkraRunsIt {
+		if readError != nil {
+			couldNotCheck(addonFixErrorText(readError, state.ClusterID.ValueString()))
+			return
+		}
+		if cluster.Effective.Level != client.AddonFixLevelAnkraRunsIt {
 			return
 		}
 		for _, other := range cluster.Holds {
@@ -202,7 +223,8 @@ func (holdResource *addonFixHoldResource) warnRemoval(ctx context.Context, state
 		where = "cluster " + state.ClusterID.ValueString()
 	}
 	diagnostics.AddWarning("Removing this hold leaves "+chart+" to Ankra",
-		"Destroying ankra_addon_fix_hold for "+chart+" removes the hold, and Ankra is then to upgrade "+chart+" on its own on "+
+		"This plan removes the hold on "+chart+" (a destroy, or another chart or cluster replacing it), and Ankra is then to "+
+			"upgrade "+chart+" on its own on "+
 			where+" ("+addonFixTrialToday+"). Only an organisation owner or admin can remove it, and removal_reason is kept "+
 			"in the audit log.")
 }
@@ -226,10 +248,16 @@ func (holdResource *addonFixHoldResource) Create(ctx context.Context, request re
 		response.Diagnostics.AddError("Unable to hold the chart", addonFixErrorText(createError, plan.ClusterID.ValueString()))
 		return
 	}
+	// A hold already there is adopted only when its reason is the configured
+	// one: one made elsewhere for another reason ("breaks payments, do not
+	// upgrade") is never taken over, so a later destroy cannot remove it.
 	if !isCreated && !types.StringPointerValue(hold.Reason).Equal(plan.Reason) {
-		response.Diagnostics.AddAttributeWarning(path.Root("reason"), addonFixHoldReasonSummary,
-			"The chart "+hold.ChartName+" was already held in this scope (hold "+hold.ID+") with reason "+quotedSetting(hold.Reason)+
-				", so Terraform adopted that hold and keeps the configured reason in state. "+addonFixHoldReasonDetail)
+		response.Diagnostics.AddError("Chart already held",
+			"The chart "+hold.ChartName+" is already held in this scope (hold "+hold.ID+") with reason "+quotedSetting(hold.Reason)+
+				", not "+knownStringSetting(plan.Reason)+". Terraform does not take over a hold made elsewhere for another reason. "+
+				"Import it (terraform import <address> "+hold.ID+") so the plan shows the difference, or configure the reason it "+
+				"has. Nothing was changed.")
+		return
 	}
 	addonFixApplyHold(&plan, hold)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)

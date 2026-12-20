@@ -33,11 +33,14 @@ type addonFixFake struct {
 	policy   addonFixFakePolicy
 	isStored bool
 	// isAdmin is the caller's standing as an organisation owner or admin.
-	isAdmin  bool
-	clusters map[string]*addonFixFakeCluster
-	holds    []addonFixFakeHold
-	nextHold int
-	writes   int
+	isAdmin bool
+	// failSettingReads makes the reads of the setting and of a cluster's
+	// side of it answer 500, as a platform that is down would.
+	failSettingReads bool
+	clusters         map[string]*addonFixFakeCluster
+	holds            []addonFixFakeHold
+	nextHold         int
+	writes           int
 	// patchBodies, overrideBodies and removalReasons record what the
 	// provider sent.
 	patchBodies    []map[string]json.RawMessage
@@ -105,6 +108,10 @@ func newAddonFixFake(t *testing.T) *addonFixFake {
 	}
 	base := "/api/v1/org/security/addon-autofix-policy"
 	fake.handle("GET "+base, func(writer http.ResponseWriter, _ *http.Request) {
+		if fake.failSettingReads {
+			fake.detail(writer, http.StatusInternalServerError, "Internal server error")
+			return
+		}
 		writeJSON(t, writer, http.StatusOK, fake.settingResponse())
 	})
 	fake.handle("PATCH "+base, fake.patchPolicy)
@@ -114,6 +121,10 @@ func newAddonFixFake(t *testing.T) *addonFixFake {
 	})
 	fake.handle("GET "+base+"/clusters/{cluster_id}", func(writer http.ResponseWriter, request *http.Request) {
 		clusterID := addonFixFakeID(request.PathValue("cluster_id"))
+		if fake.failSettingReads {
+			fake.detail(writer, http.StatusInternalServerError, "Internal server error")
+			return
+		}
 		if fake.cluster(writer, clusterID) == nil {
 			return
 		}

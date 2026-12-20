@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 
 	"ankra.io/terraform-provider-ankra/internal/client"
@@ -122,6 +123,15 @@ func addonFixIsClusterNotFound(err error) bool {
 	}
 	detail, _, _ := addonFixReadError(apiError.Body)
 	return strings.EqualFold(detail, "cluster not found")
+}
+
+// addonFixDiagnosticsText is the errors of diagnostics as one sentence.
+func addonFixDiagnosticsText(diagnostics diag.Diagnostics) string {
+	parts := []string{}
+	for _, entry := range diagnostics.Errors() {
+		parts = append(parts, addonFixSentence(entry.Summary()+": "+entry.Detail()))
+	}
+	return addonFixOrDefault(strings.Join(parts, " "), "the provider has no client to read with.")
 }
 
 func addonFixOrDefault(value, fallback string) string {
