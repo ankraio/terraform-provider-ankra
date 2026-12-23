@@ -2,7 +2,7 @@
 
 SECURITY:
 
-* Updates `google.golang.org/grpc` to 1.83.2 (CVE-2026-33186 and later advisories), `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/text` and `golang.org/x/mod` to releases without known critical or high vulnerabilities, and builds the provider with Go 1.26.12. No resource, data source or argument changes.
+* Updates `google.golang.org/grpc` to 1.83.2 (CVE-2026-33186 and later advisories), `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/text` and `golang.org/x/mod` to releases without known critical or high vulnerabilities, and builds the provider with Go 1.26.12. On macOS the provider now needs macOS 12 or later. No resource, data source or argument changes.
 
 ## 0.7.0 (2026-12-20)
 
