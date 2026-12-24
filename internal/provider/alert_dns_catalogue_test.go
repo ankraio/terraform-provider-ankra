@@ -71,7 +71,7 @@ resource "ankra_alert_route" "scoped" {
 		}
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -146,7 +146,7 @@ resource "ankra_alert_route" "existing" {
 `, routeTestDestination, projectArguments)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -266,7 +266,7 @@ resource "ankra_alert_route" "elsewhere" {
 		return outside
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -379,7 +379,7 @@ func newCatalogueFake(t *testing.T) (*routeFake, *[]string) {
 func TestAccAlertAndDNSCatalogueDataSources(t *testing.T) {
 	fake, cloudflareQueries := newCatalogueFake(t)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -446,7 +446,7 @@ func TestAccAlertAndDNSCatalogueFailures(t *testing.T) {
 		writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Cloudflare domain not found"})
 	})
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

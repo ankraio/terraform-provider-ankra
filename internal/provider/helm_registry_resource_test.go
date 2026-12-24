@@ -342,7 +342,7 @@ data "ankra_helm_chart" "podinfo" {
 `, username, password, interval)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.registries) != 0 || len(fake.credentials) != 0 {
@@ -447,7 +447,7 @@ resource "ankra_helm_registry_credential" "example" {
   password = "secret"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -478,7 +478,7 @@ resource "ankra_helm_registry" "example" {
   url  = "https://charts.example.com"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -516,6 +516,8 @@ resource "ankra_helm_registry" "example" {
 }
 
 func TestAccHelmRejectsInvalidConfigurationAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newHelmFake(t)
 	cases := map[string]string{
 		`resource "ankra_helm_registry" "bad" {
@@ -570,7 +572,7 @@ resource "ankra_helm_registry" "example" {
   read_job_interval = 300
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -629,7 +631,7 @@ resource "ankra_helm_registry" "example" {
   url  = "https://charts.example.com"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

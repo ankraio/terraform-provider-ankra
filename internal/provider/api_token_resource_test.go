@@ -291,7 +291,7 @@ resource "ankra_api_token" "mcp" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.personal) != 0 {
@@ -433,7 +433,7 @@ resource "ankra_service_token" "ci" {
 `
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.service) != 0 {
@@ -546,7 +546,7 @@ resource "ankra_api_token" "ci" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.personal) != 0 {
@@ -628,7 +628,7 @@ resource "ankra_service_token" "ci" {
 }
 `
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},

@@ -79,7 +79,7 @@ resource "ankra_pipeline_schedule" "nightly" {
 		return nil
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(applicationScopeProject), Check: unchanged},

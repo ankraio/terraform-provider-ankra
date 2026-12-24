@@ -245,7 +245,7 @@ func TestAccClusterResourceLifecycle(t *testing.T) {
 	platform, server := newMockPlatform(t)
 	defer server.Close()
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -368,7 +368,7 @@ resource "ankra_cluster" "test" {
 		settings, present := addon["settings"].(map[string]any)
 		return settings, present
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -498,7 +498,7 @@ func TestAccClusterResourceAsyncImport(t *testing.T) {
 	platform.ignoreWait = true
 	defer server.Close()
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -520,7 +520,7 @@ func TestAccClusterResourceNoOrphanOnFailedImport(t *testing.T) {
 	platform.failAfterRegister = true
 	defer server.Close()
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -553,7 +553,7 @@ func TestAccClusterResourceRejectsUnresolvableParent(t *testing.T) {
 
 	config := strings.Replace(clusterConfig(server.URL, "token-a", "6.0.0"),
 		`parents           = ["ns"]`, `parents           = ["nope"]`, 1)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

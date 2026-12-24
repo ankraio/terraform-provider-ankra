@@ -35,15 +35,20 @@ on:
 concurrency:
   group: "terraform-provider-ankra-${{ ankra.ref }}"
   cancel_in_progress: true
+# Each step gets a workspace of its own, so the test shards, lint and generate
+# run side by side on any node instead of waiting for room on one. A stage hands
+# on only the paths it names in produces.
 workspace:
   size: "10Gi"
   access: "rwo"
+  mode: "per_step"
+  handoff: "declared"
 defaults:
   image: "golang:1.26.12"
   timeout: "30m"
   network: "egress-https"
   # Steps run unprivileged with a read-only root file system, so every cache
-  # and scratch directory is in the shared workspace.
+  # and scratch directory is in the workspace.
   env:
     GOFLAGS: "-buildvcs=false"
     GOTOOLCHAIN: "local"
@@ -87,17 +92,31 @@ stages:
     run: |-
       set -eu
       mkdir -p /workspace/.ci-tools /workspace/.ci-tmp
+      : > "${TF_CLI_CONFIG_FILE}"
       cp "$(command -v terraform)" /workspace/.ci-tools/terraform
-      : > /workspace/.ci-tmp/terraformrc
       /workspace/.ci-tools/terraform version
+    produces:
+      - ".ci-tools"
 
+  # The acceptance tests, split over the shards. TEST_SHARD_COUNT is the number
+  # of shards listed: change both together, or the tests of the missing shard run
+  # nowhere. The release stage needs "test", so it waits for every shard.
   - name: "test"
     kind: "run"
     needs:
       - "terraform"
+    matrix:
+      shard:
+        - "1"
+        - "2"
+        - "3"
+    # Several times a shard's usual run, so a busy CI node cannot fail a release.
+    # GO_TEST_TIMEOUT is the shorter one: Go then prints what was still running.
+    timeout: "45m"
     run: |-
       set -eu
       mkdir -p "${GOTMPDIR}"
+      : > "${TF_CLI_CONFIG_FILE}"
       PATH="/workspace/.ci-tools:${PATH}"
       export PATH
       # Only the repository's own Go: the module cache lives in the workspace too.
@@ -108,11 +127,13 @@ stages:
       # a fake platform and must not inherit the run's organisation or any
       # other provider setting from the environment.
       env -u ANKRA_ORGANISATION_ID -u ANKRA_PROJECT_ID -u ANKRA_TOKEN -u ANKRA_BASE_URL \
-        TF_ACC=1 go test -cover -timeout 30m ./internal/...
-    # GOMAXPROCS follows the CPU limit: the acceptance tests use ~560 CPU-s and
-    # were throttled at a 2-core limit.
+        TF_ACC=1 ./hack/test-shard.sh "${TEST_SHARD}" "${TEST_SHARD_COUNT}"
+    # GOMAXPROCS follows the CPU limit, and is how many tests run at once.
     env:
       GOMAXPROCS: "4"
+      GO_TEST_TIMEOUT: "40m"
+      TEST_SHARD: "${{ matrix.shard }}"
+      TEST_SHARD_COUNT: "3"
     cache:
       - key: "go-${{ hashFiles('go.sum') }}"
         paths:
@@ -130,7 +151,7 @@ stages:
     run: |-
       mkdir -p "${GOTMPDIR}"
       golangci-lint run ./...
-    # Its own module and build cache: it runs beside test on the same workspace.
+    # Its own module and build cache: test and lint compile different packages.
     env:
       GOPATH: "/workspace/.ci-cache/go-lint"
       GOCACHE: "/workspace/.ci-cache/go-build-lint"
@@ -153,6 +174,7 @@ stages:
     run: |-
       set -eu
       mkdir -p "${GOTMPDIR}"
+      : > "${TF_CLI_CONFIG_FILE}"
       PATH="/workspace/.ci-tools:${PATH}"
       export PATH
       GIT_CONFIG_COUNT=1
@@ -164,9 +186,10 @@ stages:
         echo "generate: run 'make generate' and commit the result" >&2
         exit 1
       }
-    # Its own module and build cache: test and lint run beside it on the same
-    # workspace, and a shared module cache restored or written by two stages
-    # at once left a module half on disk ("constraints.go: no such file").
+    # Its own module and build cache: on a cluster without per-step workspaces
+    # test and lint run beside it on the same volume, and a shared module cache
+    # restored or written by two stages at once left a module half on disk
+    # ("constraints.go: no such file").
     env:
       GOPATH: "/workspace/.ci-cache/go-tools"
       GOCACHE: "/workspace/.ci-cache/go-build-tools"
@@ -187,6 +210,8 @@ stages:
       - "test"
       - "lint"
       - "generate"
+    workspace_from:
+      - "checkout"
     when:
       branches:
         - "main"

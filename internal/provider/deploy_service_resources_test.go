@@ -190,7 +190,7 @@ data "ankra_deploy_environments" "all" {}
 `, ttlLine)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -239,7 +239,7 @@ data "ankra_deploy_environments" "all" {}
 
 func TestAccDeployHostJoinTokenRefusesLongLifetime(t *testing.T) {
 	fake := newDeployServiceFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -278,7 +278,7 @@ resource "ankra_service_consumer" "orders" {
 `, deployFakeClusterID, region, deployFakeApplicationID, localOnly)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -371,7 +371,7 @@ resource "ankra_service_consumer" "orders" {
 
 func TestAccServicePlacementPolicyRefusesUnspecified(t *testing.T) {
 	fake := newDeployServiceFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`

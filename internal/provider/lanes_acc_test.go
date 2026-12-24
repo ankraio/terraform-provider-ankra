@@ -114,7 +114,7 @@ resource %q "test" {
 }
 `, fake.server.URL, lane.resourceType, lane.arguments)
 
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{
@@ -165,7 +165,7 @@ resource "ankra_hetzner_cluster" "nowait" {
 }
 `, fake.server.URL)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -203,7 +203,7 @@ resource "ankra_hetzner_cluster" "slow" {
 }
 `, fake.server.URL)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

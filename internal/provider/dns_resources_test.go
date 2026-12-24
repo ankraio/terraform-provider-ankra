@@ -398,7 +398,7 @@ func TestAccOrganisationDNSLifecycle(t *testing.T) {
 	changed := dnsTestConfig(fake, "b.example.net", "", "edge", "apps2.example.com", "https://dns.example.com/hook?token=one", "ankra_dns_credential.webhook.name")
 	rotated := dnsTestConfig(fake, "b.example.net", "", "edge", "apps2.example.com", "https://dns.example.com/hook?token=two", "ankra_cloudflare_credential.cloudflare.name")
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -583,7 +583,7 @@ func dnsCloudflareRecordImportID(state *terraform.State) (string, error) {
 
 func TestAccCloudflareDNSRecordRejectsProxiedTTL(t *testing.T) {
 	fake := newRouteFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -633,7 +633,7 @@ resource "ankra_cloudflare_dns_record" "www" {
   priority        = 10
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -653,7 +653,7 @@ resource "ankra_cloudflare_dns_record" "www" {
 
 func TestAccCloudflareDNSRecordRejectsMXWithoutPriorityAndEmptyComment(t *testing.T) {
 	fake := newRouteFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

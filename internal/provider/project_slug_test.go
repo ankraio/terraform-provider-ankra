@@ -50,7 +50,6 @@ provider "ankra" {
 // resolved once, from the project listing, and that every other request
 // carries the project's ID, never the slug.
 func TestAccProviderResolvesProjectSlug(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	listings := 0
 	registerProjects(fake.routeFake, map[string]string{"platform": lanesTestProject, "other": lanesOtherTestProject}, &listings)
@@ -68,7 +67,7 @@ data "ankra_clusters" "here" {
   depends_on = [ankra_proxmox_cluster.lab]
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -118,7 +117,7 @@ func TestAccProviderProjectSlugFailures(t *testing.T) {
 			fake.handle("GET /api/v1/clusters", func(writer http.ResponseWriter, request *http.Request) {
 				_, _ = writer.Write([]byte(writeClusterListing(map[string]string{"cl-1": "alpha"}, request.URL.Query())))
 			})
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{
@@ -147,7 +146,7 @@ data "ankra_clusters" "all" {}
 // check: a value that is neither an ID nor a slug sends nothing.
 func TestAccProviderRejectsInvalidProjectReference(t *testing.T) {
 	fake := newRouteFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -176,7 +175,7 @@ func TestAccClustersDataSourceProjectFilter(t *testing.T) {
 		_, _ = writer.Write([]byte(writeClusterListing(clustersByProject[request.Header.Get("X-Ankra-Project-Id")], request.URL.Query())))
 	})
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -240,7 +239,7 @@ resource "ankra_helm_registry" "default" {
   url  = "https://charts.example.org"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.registries) != 0 || len(fake.credentials) != 0 {
@@ -336,7 +335,7 @@ resource "ankra_helm_registry" "default" {
   url  = "https://charts.example.org"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: configuration},
@@ -363,7 +362,6 @@ resource "ankra_helm_registry" "default" {
 // state and fail the apply with. UseStateForUnknown carries a null state
 // value over; this pins it.
 func TestAccLaneClusterUpdateWithNullProjectID(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	configuration := func(forceDestroy bool) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -377,7 +375,7 @@ resource "ankra_proxmox_cluster" "lab" {
 }
 `, forceDestroy)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

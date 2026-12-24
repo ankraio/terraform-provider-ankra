@@ -62,7 +62,6 @@ func managedAPIFirewallStoredRemotely(fake *lanesFake, stored map[string]any) {
 // and removing the block sends nothing and leaves the firewall to the
 // platform, whose later changes then plan nothing.
 func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	twoNetworks := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["203.0.113.0/24", "2001:db8::/48"] }`)
 	oneAddress := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["198.51.100.7/32"] }`)
@@ -200,7 +199,6 @@ func TestAccManagedClusterAPIFirewallChangesInPlace(t *testing.T) {
 // what the platform reports, and a firewall turned on outside Terraform plans
 // nothing and is never written, also when another change is applied.
 func TestAccManagedClusterAPIFirewallUnmanagedIsLeftAlone(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	withoutBlock := managedAPIFirewallConfig(fake, "")
 	withTwoNodes := strings.Replace(withoutBlock, "node_count = 1", "node_count = 2", 1)
@@ -265,7 +263,6 @@ func TestAccManagedClusterAPIFirewallUnmanagedIsLeftAlone(t *testing.T) {
 // recorded value is kept and plans nothing, and a change fails the apply
 // clearly and replaces nothing.
 func TestAccManagedClusterAPIFirewallOnPlatformWithoutIt(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	fake.apiFirewallUnsupported = true
 	enabled := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["203.0.113.0/24"] }`)
@@ -304,7 +301,6 @@ func TestAccManagedClusterAPIFirewallOnPlatformWithoutIt(t *testing.T) {
 // firewall back from the platform, and that the apply adopting the
 // configuration sends the configured firewall where it differs, in place.
 func TestAccManagedClusterAPIFirewallAfterImport(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	existing := fake.addCluster("ankracloud_k8s", "tf-cloud", "online")
 	existing.pools["default"] = map[string]any{
@@ -346,7 +342,6 @@ func TestAccManagedClusterAPIFirewallAfterImport(t *testing.T) {
 // cluster whose configuration has no api_firewall keeps the firewall it has:
 // the adopting apply writes nothing and the attribute shows it.
 func TestAccManagedClusterAPIFirewallImportedUnmanaged(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	existing := fake.addCluster("ankracloud_k8s", "tf-cloud", "online")
 	existing.pools["default"] = map[string]any{
@@ -376,7 +371,6 @@ func TestAccManagedClusterAPIFirewallImportedUnmanaged(t *testing.T) {
 // platform's refusal of a change reaches the practitioner with its reason,
 // and that the refused change stays planned.
 func TestAccManagedClusterAPIFirewallRefusalCarriesTheReason(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	privateRange := managedAPIFirewallConfig(fake, `api_firewall = { enabled = true, allowed_networks = ["10.0.0.0/8"] }`)
 	resource.Test(t, resource.TestCase{

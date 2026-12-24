@@ -102,7 +102,7 @@ func TestAccAddonDefinitionLifecycle(t *testing.T) {
 	fake := newAddonDefinitionFake(t)
 	include := `{ chart_name = "grafana", registry_url = "https://grafana.github.io/helm-charts", link_type = "include" }`
 	exclude := `{ chart_name = "loki", registry_url = "https://grafana.github.io/helm-charts", link_type = "exclude" }`
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.definition != nil {

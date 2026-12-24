@@ -494,7 +494,7 @@ data "ankra_cluster_access_grants" "all" {
 `, clusterSettingsTestCluster, expiresAt, reason, clusterSettingsTestCluster)
 	}
 	var firstID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -550,7 +550,7 @@ data "ankra_cluster_access_grants" "all" {
 
 func TestAccClusterAccessGrantRejectsUnknownRole(t *testing.T) {
 	fake := newClusterSettingsFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -593,7 +593,7 @@ data "ankra_cluster_custom_dns_zones" "prod" {
 }
 `, keys, credential)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -686,7 +686,7 @@ data "ankra_cluster_power_schedules" "all" {
 }
 `, clusterSettingsTestCluster, cron, enabled, clusterSettingsTestCluster, clusterSettingsTestCluster)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -755,7 +755,7 @@ resource "ankra_cluster_log_shipping" "prod" {
 }
 `, clusterSettingsTestCluster, autoUpgrade, clusterSettingsTestCluster, workers, clusterSettingsTestCluster, shipping)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -821,7 +821,7 @@ data "ankra_cluster_meshes" "all" {
 }
 `, clusterSettingsTestCluster)
 	var meshID string
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -862,7 +862,7 @@ data "ankra_cluster_meshes" "all" {
 
 func TestAccClusterSettingsImportIDIsStrict(t *testing.T) {
 	fake := newClusterSettingsFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`

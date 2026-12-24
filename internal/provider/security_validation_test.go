@@ -11,6 +11,8 @@ import (
 )
 
 func TestAccSecurityPlanTimeValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newSecurityFake(t)
 
 	cases := []struct {

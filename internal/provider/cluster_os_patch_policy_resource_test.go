@@ -123,7 +123,7 @@ func (fake *osPatchFake) policy() map[string]any {
 
 func TestAccClusterOSPatchPolicyLifecycle(t *testing.T) {
 	fake := newOSPatchFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.enabled || !fake.stored {
@@ -212,7 +212,7 @@ func TestAccClusterOSPatchPolicyRefusals(t *testing.T) {
 	fake := newOSPatchFake(t)
 	fake.enabled = true
 	fake.runInFlight = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

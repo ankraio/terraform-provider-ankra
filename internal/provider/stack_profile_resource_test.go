@@ -427,7 +427,7 @@ resource "ankra_stack_profile_logo" "logo" {
 `, firstLogo)
 	profileImportID := func(_ *terraform.State) (string, error) { return fake.onlyProfileID(), nil }
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -552,7 +552,7 @@ resource "ankra_stack_profile_logo" "logo" {
 
 func TestAccStackProfileVersionCannotDeprecateCurrent(t *testing.T) {
 	fake := newStackProfileFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -576,6 +576,8 @@ resource "ankra_stack_profile_version" "second" {
 }
 
 func TestAccStackProfileRejectsInvalidConfigAtPlan(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	for _, config := range []string{
 		`resource "ankra_stack_profile" "bad" {
@@ -633,7 +635,7 @@ resource "ankra_stack_profile_share" "partner" {
 	const owningProject = "11111111-2222-3333-4444-555555555555"
 	const otherProject = "66666666-7777-8888-9999-000000000000"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(owningProject)},

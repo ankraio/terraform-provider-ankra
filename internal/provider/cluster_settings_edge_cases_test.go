@@ -88,7 +88,7 @@ resource "ankra_cluster_access_grant" "ops" {
 
 func TestAccClusterAccessGrantRejectsInvalidExpiry(t *testing.T) {
 	fake := newClusterSettingsFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -111,7 +111,7 @@ func TestAccClusterAccessGrantRefusesTakeover(t *testing.T) {
 		"user_email": "ops@example.com", "scope": "cluster", "namespace": nil, "role": "edit", "reconcile_status": "applied",
 		"expires_at": "2030-06-01T00:00:00Z", "reason": "given in the portal", "source": "manual",
 	}}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -174,7 +174,7 @@ resource "ankra_cluster_power_schedule" "launch" {
 func TestAccClusterPowerScheduleCreatedID(t *testing.T) {
 	fake := newClusterSettingsFake(t)
 	fake.duplicateCreate = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -220,7 +220,7 @@ resource "ankra_cluster_power_schedule" "nightly" {
   cron_expression = "0 19 * * *"
 }
 `, clusterSettingsTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -248,7 +248,7 @@ resource "ankra_cluster_power_schedule" "nightly" {
 func TestAccClusterPowerScheduleCreateWithoutCreatedID(t *testing.T) {
 	fake := newClusterSettingsFake(t)
 	fake.omitCreatedID = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + fmt.Sprintf(`
@@ -280,7 +280,7 @@ resource "ankra_cluster_log_shipping" "prod" {
 }
 `, clusterSettingsTestCluster, clusterSettingsTestCluster)
 	scopeError := regexp.MustCompile(`not visible in the provider's\s+organisation\s+and\s+project\s+scope`)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},
@@ -316,7 +316,7 @@ resource "ankra_cluster_mesh_member" "prod" {
   mesh_id    = ankra_cluster_mesh.edge.id
 }
 `, clusterSettingsTestCluster)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

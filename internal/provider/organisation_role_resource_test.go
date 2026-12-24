@@ -83,7 +83,7 @@ resource "ankra_organisation_role" "deployer" {
 func TestAccOrganisationRoleLifecycle(t *testing.T) {
 	fake := newOrganisationRoleFake(t)
 	grants := `  kube_grants = [{ scope = "namespace", namespace = "apps", k8s_role = "edit" }]`
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.role != nil {
@@ -121,7 +121,7 @@ func TestAccOrganisationRoleLifecycle(t *testing.T) {
 func TestAccOrganisationRoleRefusals(t *testing.T) {
 	fake := newOrganisationRoleFake(t)
 	fake.denied = true
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

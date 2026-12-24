@@ -22,11 +22,10 @@ const poolReplaceShortTimeout = `  timeouts { update = "300ms" }`
 // and then followed to its end, and a replaced pool that vanishes without its
 // replacement fails fast.
 func TestAccManagedNodePoolFollowsRunningReplacement(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newPoolReplaceFake(t)
 	medium := managedReplacementPoolName("workers", "s-4vcpu-8gb")
 	address := "ankra_managed_node_pool.workers"
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testresource.TestStep{
 			{Config: poolReplaceConfig(fake, "s-2vcpu-4gb", 1, "")},
@@ -84,13 +83,12 @@ func TestAccManagedNodePoolFollowsRunningReplacement(t *testing.T) {
 // listing that keeps failing ends the wait; and destroy during a running
 // replacement deletes the replacement pool too.
 func TestAccManagedNodePoolReplacementPlatformErrors(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newPoolReplaceFake(t)
 	medium := managedReplacementPoolName("workers", "s-4vcpu-8gb")
 	large := managedReplacementPoolName("workers", "s-8vcpu-16gb")
 	extraLarge := managedReplacementPoolName("workers", "s-16vcpu-32gb")
 	address := "ankra_managed_node_pool.workers"
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testresource.TestStep{
 			{Config: poolReplaceConfig(fake, "s-2vcpu-4gb", 1, "")},
@@ -159,7 +157,7 @@ import {
   id = "doks/%s/%s"
 }
 `, address, poolReplaceClusterID, medium)
-	testresource.Test(t, testresource.TestCase{
+	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []testresource.TestStep{
 			{

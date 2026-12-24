@@ -9,26 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
-
-func lanesFastPolling(t *testing.T) {
-	t.Helper()
-	previous := []time.Duration{nodeGroupPollInterval, playgroundPollInterval, clusterGonePollInterval,
-		managedWaitPollInterval, managedPoolPollInterval, managedStepErrorPatience}
-	nodeGroupPollInterval, playgroundPollInterval = 10*time.Millisecond, 10*time.Millisecond
-	clusterGonePollInterval, managedWaitPollInterval = 10*time.Millisecond, 10*time.Millisecond
-	managedPoolPollInterval, managedStepErrorPatience = 10*time.Millisecond, 0
-	t.Cleanup(func() {
-		nodeGroupPollInterval, playgroundPollInterval = previous[0], previous[1]
-		clusterGonePollInterval, managedWaitPollInterval = previous[2], previous[3]
-		managedPoolPollInterval, managedStepErrorPatience = previous[4], previous[5]
-	})
-}
 
 func lanesCheck(check func() error) resource.TestCheckFunc {
 	return func(*terraform.State) error { return check() }
@@ -124,7 +109,6 @@ var newLaneCases = []laneCase{
 // name, a cluster deleted outside Terraform is recreated, and destroy sends
 // the deprovision flags (force defaults to false).
 func TestAccLaneClusters(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range newLaneCases {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -196,7 +180,7 @@ resource %q "test" {
 				Check:  lanesCheck(func() error { return lanesExpect("creates", len(fake.createBodies[lane.lane]), 3) }),
 			})
 
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps:                    steps,
 				CheckDestroy: func(*terraform.State) error {
@@ -215,7 +199,6 @@ resource %q "test" {
 // lane: the first apply adopts the configured build arguments in place, and
 // the plan after it is empty.
 func TestAccLaneClustersImportAdopts(t *testing.T) {
-	lanesFastPolling(t)
 	for _, lane := range newLaneCases {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
@@ -225,7 +208,7 @@ resource %q "test" {
   name = "tf-%s"%s
 }
 `, lane.resourceType, lane.lane, lane.arguments)
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps:                    lanesImportAdoptionSteps(lane.resourceType+".test", existing.id, config),
 			})
@@ -237,7 +220,6 @@ resource %q "test" {
 // import no longer plans a destroy-and-recreate for the build arguments the
 // platform does not return.
 func TestAccOriginalLanesImportAdopts(t *testing.T) {
-	lanesFastPolling(t)
 	lanes := []struct {
 		resourceType string
 		lane         string
@@ -273,7 +255,7 @@ resource %q "test" {
   name = "tf-original"%s
 }
 `, lane.resourceType, lane.arguments)
-			resource.Test(subtest, resource.TestCase{
+			resource.ParallelTest(subtest, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps:                    lanesImportAdoptionSteps(lane.resourceType+".test", existing.id, config),
 			})
@@ -295,7 +277,7 @@ resource "ankra_aws_cluster" "test" {
 }
 `, retention)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: aws("keep"), ExpectError: regexp.MustCompile(`"keep" is not accepted`)},
@@ -313,7 +295,6 @@ resource "ankra_aws_cluster" "test" {
 // instance type, labels, taints and autoscaling change without replacing the
 // group, each submitted with wait=false and waited for.
 func TestAccNodeGroupLifecycle(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	cluster := fake.addCluster("hetzner", "tf-hetzner", "running")
 
@@ -345,7 +326,7 @@ data "ankra_node_groups" "all" {
   instance_type = "cx42"
   node_count    = 3`)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -435,7 +416,7 @@ data "ankra_node_groups" "all" {
 func TestAccNodeGroupRefusals(t *testing.T) {
 	fake := newLanesFake(t)
 	cluster := fake.addCluster("doks", "tf-doks", "online")
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -471,7 +452,6 @@ resource "ankra_node_group" "x" {
 // Terraform is re-added; and destroy deletes through the explicit provider
 // delete.
 func TestAccManagedClusterLifecycle(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := func(pools, extraCount string) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -589,7 +569,7 @@ resource "ankra_managed_node_pool" "extra" {
 			ImportStateVerifyIgnore: []string{"size", "labels"},
 		},
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    steps,
 		CheckDestroy: func(*terraform.State) error {
@@ -611,7 +591,6 @@ resource "ankra_managed_node_pool" "extra" {
 // cluster Terraform imported (it may be a customer's own) is disconnected on
 // destroy, never deleted at the provider.
 func TestAccManagedClusterImportDefaultsToDisconnect(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	existing := fake.addCluster("aks", "customer-aks", "online")
 	existing.pools["system"] = map[string]any{
@@ -628,7 +607,7 @@ resource "ankra_managed_cluster" "aks" {
 }
 `
 	steps := lanesImportAdoptionSteps("ankra_managed_cluster.aks", "aks/"+existing.id, config)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    steps,
 		CheckDestroy: func(*terraform.State) error {
@@ -642,7 +621,7 @@ resource "ankra_managed_cluster" "aks" {
 
 func TestAccManagedClusterRequiresCredential(t *testing.T) {
 	fake := newLanesFake(t)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: fake.providerBlock() + `
@@ -664,7 +643,6 @@ resource "ankra_managed_cluster" "doks" {
 // and treats a destroyed environment, which the status route keeps answering
 // for, as gone.
 func TestAccPlaygroundLifecycle(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	config := func(plan string, allowDowngrade bool) string {
 		return fake.providerBlock() + fmt.Sprintf(`
@@ -681,7 +659,7 @@ data "ankra_kubernetes_versions" "kubeadm" {
 `, plan, allowDowngrade)
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -749,7 +727,6 @@ const (
 // drops a lane cluster, a node group or a managed cluster from state (which
 // would plan paid duplicates) nor lets destroy report them gone.
 func TestAccClusterLanesScopeMoveKeepsResources(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	inProject := func(project string) string {
 		return fmt.Sprintf(`
@@ -784,7 +761,7 @@ resource "ankra_managed_cluster" "doks" {
 	}
 	notVisible := regexp.MustCompile(`not visible in the provider's current scope|Cluster not in scope`)
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: inProject(lanesTestProject)},

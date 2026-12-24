@@ -30,7 +30,6 @@ func defaultTimeout(_ context.Context, fallback time.Duration) (time.Duration, d
 // project_id before comparing it with the recorded scope, instead of reading
 // the unresolved slug as a scope move and refusing the destroy.
 func TestDeprovisionResolvesProjectSlugBeforeScopeCheck(t *testing.T) {
-	lanesFastPolling(t)
 	fake := newLanesFake(t)
 	listings := 0
 	registerProjects(fake.routeFake, map[string]string{"platform": lanesTestProject}, &listings)

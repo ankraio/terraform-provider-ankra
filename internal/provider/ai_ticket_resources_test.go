@@ -144,7 +144,7 @@ resource "ankra_ai_ticket_settings" "desk" {
 }
 `, channel)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.settings["slack_channel_id"] != "C0456" {
@@ -201,7 +201,7 @@ resource "ankra_ai_ticket_project_channels" "web" {
   slack_channel_id = "C0999"
 }
 `, aiTicketFakeProjectID)
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if fake.projectChannels != nil {
@@ -255,7 +255,7 @@ resource "ankra_ai_ticket_sync_connection" "linear" {
 }
 `, name, version)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {

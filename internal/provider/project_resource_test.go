@@ -167,7 +167,7 @@ resource "ankra_project" "platform" {
 	}
 	var firstID string
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
 			if len(fake.projects) != 1 || fake.projects[projectTestDefaultID] == nil {
@@ -271,7 +271,7 @@ resource "ankra_project" "team" {
   slug = "team"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},
@@ -306,7 +306,7 @@ resource "ankra_project" "team" {
   slug = "team"
 }
 `
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config},
@@ -324,6 +324,8 @@ resource "ankra_project" "team" {
 }
 
 func TestAccProjectValidation(t *testing.T) {
+	t.Parallel()
+
 	fake := newRouteFake(t)
 	for _, testCase := range []struct {
 		name     string
