@@ -10,7 +10,8 @@ import (
 
 // securityResources are finding dispositions, compliance frameworks,
 // per-cluster security report schedules, security baseline modes, the
-// organisation's fix deadlines and compliance evidence destinations.
+// organisation's fix deadlines, compliance evidence destinations, and the
+// security fixes for add-ons setting with its cluster levels and holds.
 func securityResources() []func() resource.Resource {
 	return []func() resource.Resource{
 		NewSecurityDispositionResource,
@@ -19,6 +20,9 @@ func securityResources() []func() resource.Resource {
 		NewClusterSecurityPolicyModeResource,
 		NewSecuritySettingsResource,
 		NewSecurityEvidenceDestinationResource,
+		NewAddonFixPolicyResource,
+		NewAddonFixClusterOverrideResource,
+		NewAddonFixHoldResource,
 	}
 }
 
@@ -26,5 +30,6 @@ func securityDataSources() []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewSecurityComplianceFrameworksDataSource,
 		NewSecurityDispositionsDataSource,
+		NewAddonFixPolicyDataSource,
 	}
 }

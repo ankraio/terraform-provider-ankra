@@ -121,6 +121,13 @@ func IsNotFound(err error) bool {
 // status codes (beyond 2xx) that should not be treated as errors. Retryable
 // failures are repeated with exponential backoff.
 func (client *Client) doRequest(ctx context.Context, method, path string, requestBody any, responseTarget any, acceptableStatuses ...int) error {
+	return client.doRequestStatus(ctx, method, path, requestBody, responseTarget, nil, acceptableStatuses...)
+}
+
+// doRequestStatus is doRequest that also hands the status of the accepted
+// response to onStatus when it is non-nil, for a route whose 2xx statuses
+// mean different things (201 created, 200 already there).
+func (client *Client) doRequestStatus(ctx context.Context, method, path string, requestBody any, responseTarget any, onStatus func(statusCode int), acceptableStatuses ...int) error {
 	if client.UnresolvedScope != "" {
 		return fmt.Errorf("%s is not known until apply; refusing to call %s %s without it", client.UnresolvedScope, method, path)
 	}
@@ -152,6 +159,9 @@ func (client *Client) doRequest(ctx context.Context, method, path string, reques
 				if unmarshalError := json.Unmarshal(responseBytes, responseTarget); unmarshalError != nil {
 					return fmt.Errorf("decoding response body: %w", unmarshalError)
 				}
+			}
+			if onStatus != nil {
+				onStatus(statusCode)
 			}
 			return nil
 		}

@@ -44,7 +44,7 @@ workspace:
   mode: "per_step"
   handoff: "declared"
 defaults:
-  image: "golang:1.24.5"
+  image: "golang:1.26.12"
   timeout: "30m"
   network: "egress-https"
   # Steps run unprivileged with a read-only root file system, so every cache
