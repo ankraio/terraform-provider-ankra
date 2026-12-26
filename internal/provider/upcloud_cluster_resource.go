@@ -216,6 +216,9 @@ func (upCloudResource *upCloudClusterResource) Update(ctx context.Context, reque
 	}
 	target := updateChannelTarget{apiClient: upCloudResource.client, lane: client.LaneUpCloud,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, upCloudResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

@@ -216,6 +216,9 @@ func (digitalOceanResource *digitalOceanClusterResource) Update(ctx context.Cont
 	}
 	target := updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, digitalOceanResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

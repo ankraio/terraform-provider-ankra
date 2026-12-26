@@ -45,7 +45,7 @@ output "digitalocean_cluster_id" {
 ### Required
 
 - `credential_id` (String) DigitalOcean API credential id used to provision the cluster.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `region` (String) DigitalOcean region (e.g. `fra1`, `nyc3`, `ams3`).
 - `ssh_key_credential_id` (String) SSH key credential id to attach to the cluster nodes.
 
@@ -56,7 +56,7 @@ output "digitalocean_cluster_id" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `control_plane_size` (String) Droplet size for control-plane nodes.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.
 - `etcd_node_count` (Number) Number of dedicated etcd nodes when `etcd_topology` is `external`.
 - `etcd_size` (String) Droplet size for dedicated etcd nodes.

@@ -94,8 +94,8 @@ func (clusterResource *managedClusterResource) Metadata(_ context.Context, reque
 func (clusterResource *managedClusterResource) Schema(ctx context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	attributes := identityAttributes()
 	attributes["provider_name"] = managedProviderAttribute("Managed Kubernetes provider.")
-	attributes["name"] = withStringValidators(requiredReplaceString("Name of the cluster."), laneNameValidator{})
-	attributes["description"] = optionalReplaceString("Description of the cluster.")
+	attributes["name"] = withStringValidators(clusterNameAttribute(), laneNameValidator{})
+	attributes["description"] = clusterDescriptionAttribute()
 	attributes["credential_id"] = optionalReplaceString(
 		"Cloud credential id used to create the cluster. Required for every provider except `ankracloud_k8s`, " +
 			"which uses the organisation's built-in Ankra Cloud credential when unset.")
@@ -577,6 +577,9 @@ func (clusterResource *managedClusterResource) Update(ctx context.Context, reque
 	provider := state.Provider.ValueString()
 	clusterID := state.ClusterID.ValueString()
 
+	if !applyClusterNaming(ctx, apiClient, clusterID, request, response) {
+		return
+	}
 	if !isAdopting {
 		if !changeManagedControlPlane(ctx, apiClient, provider, clusterID, state.ProviderOptions, plan.ProviderOptions, &response.Diagnostics) {
 			return

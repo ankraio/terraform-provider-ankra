@@ -216,6 +216,9 @@ func (hetznerResource *hetznerClusterResource) Update(ctx context.Context, reque
 	}
 	target := updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, hetznerResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

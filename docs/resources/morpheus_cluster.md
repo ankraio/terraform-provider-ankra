@@ -44,7 +44,7 @@ resource "ankra_morpheus_cluster" "example" {
 - `credential_id` (String) HPE Morpheus credential id used to provision the cluster.
 - `group_id` (Number) Morpheus group id the instances are created in.
 - `layout_id` (Number) Morpheus instance layout id.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `network_id` (Number) Morpheus network id the instances attach to.
 - `ssh_key_credential_id` (String) SSH key credential id to install on the instances.
 - `worker_plan_id` (Number) Morpheus plan id of the default worker group's instances.
@@ -53,7 +53,7 @@ resource "ankra_morpheus_cluster" "example" {
 
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.
 - `etcd_node_count` (Number) Number of dedicated etcd nodes when `etcd_topology` is `external`.
 - `etcd_plan_id` (Number) Morpheus plan id of dedicated etcd instances.

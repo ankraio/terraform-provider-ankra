@@ -233,6 +233,9 @@ func (scalewayResource *scalewayClusterResource) Update(ctx context.Context, req
 	}
 	target := updateChannelTarget{apiClient: scalewayResource.client, lane: client.LaneScaleway,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, scalewayResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

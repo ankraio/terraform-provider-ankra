@@ -226,6 +226,9 @@ func (ovhResource *ovhClusterResource) Update(ctx context.Context, request resou
 	}
 	target := updateChannelTarget{apiClient: ovhResource.client, lane: client.LaneOVH,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, ovhResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

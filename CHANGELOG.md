@@ -1,3 +1,18 @@
+## 0.8.0 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `ankra_cluster_k8s_upgrade_policy` - the weekly window Ankra may upgrade a provisioned cluster's Kubernetes in, and whether it installs patch releases on its own. Only configured settings are written; destroy returns those to the platform's default. Upgrade policies are switched on per organisation.
+* **New Resource:** `ankra_cluster_agent_tolerations` - the taints the cluster's Ankra agent tolerates, the whole list. Every change restarts the agent; destroy clears the list.
+* **New Resources:** `ankra_cluster_description` (a cluster's description; destroy clears it), `ankra_cluster_archive` (archived while the resource exists; destroy unarchives) and `ankra_cluster_ai_insights_settings` (whether Ankra's AI looks for problems on its own, and a pause; destroy leaves both as they are).
+* **New Resource:** `ankra_cluster_context_repo` - a repository Ankra's AI reads for context when it works on a cluster. Destroy removes it from the context.
+* Creating one of these settings over a stored one that differs from the configuration is refused, so import it first.
+
+ENHANCEMENTS:
+
+* Changing the name of a cluster no longer replaces it. `cluster_name` on `ankra_cluster` and `name` on every provisioned and managed cluster resource rename the cluster in place. The platform refuses to rename a cluster that is connected to a Git repository, which every `ankra_cluster` is, and a cluster on Ankra Cloud; the apply then fails and the cluster stays as it is. To replace a cluster on purpose, use `terraform apply -replace`.
+* Changing `description` on a provisioned or managed cluster resource changes it in place instead of replacing the cluster.
+
 ## 0.7.1 (2026-12-23)
 
 SECURITY:

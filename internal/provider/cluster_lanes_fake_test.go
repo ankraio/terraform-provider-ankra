@@ -110,13 +110,14 @@ type lanesFake struct {
 }
 
 type lanesFakeCluster struct {
-	id      string
-	name    string
-	kind    string
-	state   string
-	project string
-	groups  map[string]map[string]any
-	pools   map[string]map[string]any
+	description string
+	id          string
+	name        string
+	kind        string
+	state       string
+	project     string
+	groups      map[string]map[string]any
+	pools       map[string]map[string]any
 	// playground fields
 	phase     string
 	plan      string
@@ -217,6 +218,31 @@ func newLanesFake(t *testing.T) *lanesFake {
 		cluster.state = "deprovisioning"
 		cluster.deprovisionReads = 1
 		writeJSON(t, writer, http.StatusOK, map[string]any{"success": true, "cluster_id": cluster.id})
+	})
+
+	fake.handle("PATCH /api/v1/org/clusters/imported/{id}/{setting}", func(writer http.ResponseWriter, request *http.Request) {
+		cluster := fake.clusters[request.PathValue("id")]
+		if cluster == nil || !fake.visible(cluster, request) {
+			writeJSON(t, writer, http.StatusNotFound, map[string]any{"detail": "Cluster not found"})
+			return
+		}
+		var body map[string]string
+		decodeJSON(t, request, &body)
+		switch setting := request.PathValue("setting"); setting {
+		case "name":
+			if cluster.kind == "ankracloud" {
+				writeJSON(t, writer, http.StatusConflict, map[string]any{"detail": "A cluster on Ankra Cloud cannot be renamed"})
+				return
+			}
+			cluster.name = body["name"]
+			writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": cluster.id, "name": cluster.name, "changed": true})
+		case "description":
+			cluster.description = body["description"]
+			writeJSON(t, writer, http.StatusOK, map[string]any{"cluster_id": cluster.id, "description": cluster.description, "changed": true})
+		default:
+			t.Errorf("unexpected cluster setting %q", setting)
+			writer.WriteHeader(http.StatusNotFound)
+		}
 	})
 
 	fake.registerNodeGroupRoutes(t)

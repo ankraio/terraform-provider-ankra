@@ -41,7 +41,7 @@ resource "ankra_proxmox_cluster" "example" {
 
 - `bridge` (String) Network bridge the VMs attach to (e.g. `vmbr0`).
 - `credential_id` (String) Proxmox VE credential id used to provision the cluster.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `node` (String) Proxmox host the cluster's VMs are created on.
 - `ssh_key_credential_id` (String) SSH key credential id to install on the VMs.
 
@@ -51,7 +51,7 @@ resource "ankra_proxmox_cluster" "example" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `control_plane_instance_type` (String) Size of control-plane VMs.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.
 - `etcd_instance_type` (String) Size of dedicated etcd VMs.
 - `etcd_node_count` (Number) Number of dedicated etcd nodes when `etcd_topology` is `external`.

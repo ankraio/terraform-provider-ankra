@@ -111,7 +111,7 @@ resource "ankra_managed_cluster" "ankra_cloud" {
 ### Required
 
 - `location` (String) Region or location of the cluster, in the provider's vocabulary. For `transip` it is the availability zone, such as `ams0` or `rtm0`, and a pool that names no `zone` takes it.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `node_pools` (Attributes Map) The cluster's node pools, keyed by pool name; at least one (TransIP orders the cluster together with its first pool). Adding a key adds a pool and removing one deletes it, in place. `node_count` and `autoscaling` change in place. Any other change to an existing pool is refused at plan time, because the provider cannot apply it: rename the key instead, which adds the new pool before removing the old one. Pools managed by `ankra_managed_node_pool` must not be listed here. (see [below for nested schema](#nestedatt--node_pools))
 - `provider_name` (String) Managed Kubernetes provider. One of `doks`, `uks`, `gke`, `ovh_mks`, `aks`, `eks`, `kapsule`, `ankracloud_k8s`, `transip`. Changing it forces replacement.
 
@@ -121,7 +121,7 @@ resource "ankra_managed_cluster" "ankra_cloud" {
 - `cluster_plan` (String) Control-plane plan or tier, where the provider sells several. `transip` sells none.
 - `cni` (String) Container network interface, where the provider offers a choice. `transip` offers none.
 - `credential_id` (String) Cloud credential id used to create the cluster. Required for every provider except `ankracloud_k8s`, which uses the organisation's built-in Ankra Cloud credential when unset.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
 - `destroy_mode` (String) What a destroy does. `delete_provider_cluster` deletes the cluster at the provider. `disconnect` removes it from Ankra and leaves it running. A cluster this resource creates defaults to `delete_provider_cluster`, the usual meaning of destroy. An imported cluster defaults to `disconnect`, because Terraform did not build it and it may be a customer's existing cluster. Even with `delete_provider_cluster`, the platform refuses to delete a cluster it did not create unless `force_destroy` is set. Only affects a future destroy.
 - `force_destroy` (Boolean) Send `force=true` when destroying. **This overrides the platform's ownership check**: with `destroy_mode = "delete_provider_cluster"` it deletes the provider cluster even when Ankra did not create it (an imported, customer-owned cluster). Defaults to `false`. Only affects a future destroy.
 - `gitops_branch` (String) GitOps branch to commit the generated stack to.
