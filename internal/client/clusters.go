@@ -41,6 +41,17 @@ type Cluster struct {
 	// cluster_id still returns it (state "stopped"), so a row is only a
 	// cluster that exists while this is empty.
 	DeletedAt *string `json:"deleted_at,omitempty"`
+	// Description is the cluster's free-text description; nil or empty when
+	// none is set.
+	Description *string `json:"description,omitempty"`
+	// ArchivedAt is set while the cluster is archived.
+	ArchivedAt *string `json:"archived_at,omitempty"`
+	// AIInsightsEnabled says whether Ankra's AI looks at the cluster on its
+	// own; nil on a platform that does not report it.
+	AIInsightsEnabled *bool `json:"ai_insights_enabled,omitempty"`
+	// AIInsightsPausedUntil is the end of a pause of the AI insights. A
+	// pause that has passed is still reported.
+	AIInsightsPausedUntil *string `json:"ai_insights_paused_until,omitempty"`
 }
 
 // IsDeleted reports whether the row is a cluster the platform has deleted.

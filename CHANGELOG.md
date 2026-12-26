@@ -4,10 +4,20 @@ FEATURES:
 
 * **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
 * **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
+* **New Resource:** `ankra_cluster_k8s_upgrade_policy` - the weekly window Ankra may upgrade a provisioned cluster's Kubernetes in, and whether it installs patch releases on its own. Only configured settings are written; destroy returns those to the platform's default. Upgrade policies are switched on per organisation.
+* **New Resource:** `ankra_cluster_agent_tolerations` - the taints the cluster's Ankra agent tolerates, the whole list. Every change restarts the agent; destroy clears the list.
+* **New Resources:** `ankra_cluster_description` (a cluster's description; destroy clears it), `ankra_cluster_archive` (archived while the resource exists; destroy unarchives) and `ankra_cluster_ai_insights_settings` (whether Ankra's AI looks for problems on its own, and a pause; destroy leaves both as they are).
+* **New Resource:** `ankra_cluster_context_repo` - a repository Ankra's AI reads for context when it works on a cluster. Destroy removes it from the context.
+* Creating one of these settings over a stored one that differs from the configuration is refused, so import it first.
 * **New Resources:** `ankra_project_waf` (a project's edge WAF policy, which every hosted zone of the project without a policy of its own follows; destroy makes them follow the zone above again, which can end inspection or blocking, so the plan warns) and `ankra_project_waf_rule` (a block, allow or skip rule for every hosted zone of a project). A create adopts a matching policy and refuses to replace a different one. Need the edge WAF on for the organisation.
 * **New Resource:** `ankra_cluster_group` - a set of clusters roles are assigned over, listed with `cluster_ids` or selected with `selector`, both changed in place. The platform cannot change its name, slug or description, so those replace it. Destroying or replacing a group retires the role assignments made over it, and the plan warns when it would. Import by slug or ID.
 * **New Data Source:** `ankra_cluster_groups` - the organisation's cluster groups.
 * **New Data Source:** `ankra_dns_domains` - every DNS zone the organisation reaches, across all its providers, optionally of one provider or one cluster. A provider that cannot be read is listed in `errors` and raised as a warning.
+
+ENHANCEMENTS:
+
+* Changing the name of a cluster no longer replaces it. `cluster_name` on `ankra_cluster` and `name` on every provisioned and managed cluster resource rename the cluster in place. The platform refuses to rename a cluster that is connected to a Git repository, which every `ankra_cluster` is, and a cluster on Ankra Cloud; the apply then fails and the cluster stays as it is. To replace a cluster on purpose, use `terraform apply -replace`.
+* Changing `description` on a provisioned or managed cluster resource changes it in place instead of replacing the cluster. A description changed outside Terraform now shows in the next plan, but only where the argument is set.
 
 ## 0.7.1 (2026-12-23)
 

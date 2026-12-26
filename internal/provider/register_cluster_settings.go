@@ -32,6 +32,12 @@ func clusterSettingResources() []func() resource.Resource {
 		NewClusterK3sDisabledComponentsResource,
 		NewUpcloudClusterSettingsResource,
 		NewOVHClusterSettingsResource,
+		NewClusterK8sUpgradePolicyResource,
+		NewClusterAgentTolerationsResource,
+		NewClusterDescriptionResource,
+		NewClusterArchiveResource,
+		NewClusterAIInsightsSettingsResource,
+		NewClusterContextRepoResource,
 	}
 }
 

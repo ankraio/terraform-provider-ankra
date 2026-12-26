@@ -125,9 +125,9 @@ func (clusterResourceInstance *clusterResource) Schema(ctx context.Context, _ re
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"cluster_name": schema.StringAttribute{
-				MarkdownDescription: "Name of the cluster. Changing this forces a new resource.",
-				Required:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				MarkdownDescription: clusterNameDescription + " This resource always connects a repository, so expect the refusal " +
+					"unless the repository was disconnected.",
+				Required: true,
 			},
 			"github_credential_name": schema.StringAttribute{
 				MarkdownDescription: "Name of the stored GitHub credential used to access the repository.",
@@ -519,6 +519,18 @@ func (clusterResourceInstance *clusterResource) Update(ctx context.Context, requ
 	response.Diagnostics.Append(specDiagnostics...)
 	if response.Diagnostics.HasError() {
 		return
+	}
+
+	if !plan.ClusterName.Equal(prior.ClusterName) {
+		apiClient, clientError := clusterResourceInstance.clientForToken(plan.AnkraToken)
+		if clientError != nil {
+			response.Diagnostics.AddError("Missing API token", missingTokenDetail)
+			return
+		}
+		if !renameClusterInPlace(ctx, apiClient, prior.ClusterID.ValueString(), path.Root("cluster_name"), request, response) {
+			return
+		}
+		prior.ClusterName = plan.ClusterName
 	}
 
 	// Nothing the platform stores changed - a rotated ankra_token, a new

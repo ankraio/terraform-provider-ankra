@@ -113,13 +113,13 @@ func TestAccLaneClusters(t *testing.T) {
 		t.Run(lane.resourceType, func(subtest *testing.T) {
 			fake := newLanesFake(subtest)
 			address := lane.resourceType + ".test"
-			config := func(description string) string {
+			config := func(version string) string {
 				return fake.providerBlock() + fmt.Sprintf(`
 resource %q "test" {
   name        = "tf-%s"
-  description = %q%s
+  kubernetes_version = %q%s
 }
-`, lane.resourceType, lane.lane, description, lane.arguments)
+`, lane.resourceType, lane.lane, version, lane.arguments)
 			}
 			clusterID := func() string {
 				for id, cluster := range fake.clusters {
@@ -132,7 +132,7 @@ resource %q "test" {
 
 			steps := []resource.TestStep{
 				{
-					Config: config("first"),
+					Config: config("v1.32.8"),
 					Check: resource.ComposeAggregateTestCheckFunc(
 						resource.TestCheckResourceAttrSet(address, "cluster_id"),
 						resource.TestCheckResourceAttr(address, "state", "running"),
@@ -157,7 +157,7 @@ resource %q "test" {
 				{
 					// A replacement reuses the name: the create only succeeds
 					// because destroy waited for the old cluster to go.
-					Config: config("second"),
+					Config: config("v1.33.4"),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(address, plancheck.ResourceActionDestroyBeforeCreate),
 					}},
@@ -165,7 +165,7 @@ resource %q "test" {
 				},
 			}
 			steps = append(steps, resource.TestStep{
-				Config: config("second"),
+				Config: config("v1.33.4"),
 				Check: func(state *terraform.State) error {
 					return lanesExpect("cluster id", state.RootModule().Resources[address].Primary.ID, clusterID())
 				},
@@ -176,7 +176,7 @@ resource %q "test" {
 						fake.retire(id)
 					}
 				},
-				Config: config("second"),
+				Config: config("v1.33.4"),
 				Check:  lanesCheck(func() error { return lanesExpect("creates", len(fake.createBodies[lane.lane]), 3) }),
 			})
 
