@@ -1,3 +1,10 @@
+## 0.8.0 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
+
 ## 0.7.1 (2026-12-23)
 
 SECURITY:
