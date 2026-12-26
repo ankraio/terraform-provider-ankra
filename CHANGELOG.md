@@ -1,3 +1,13 @@
+## 0.8.0 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `ankra_organisation_sso_connection` - the OpenID Connect identity provider an organisation signs in with. The client secret can be write-only. Destroy is refused while `deletion_protection` is on, which is the default, or while single sign-on is switched on. The issuer and client ID can only be changed in the portal.
+* **New Resource:** `ankra_organisation_sso_domain` and `ankra_organisation_sso_domain_verification` - claim an email domain, and verify it once its TXT record is published.
+* **New Resource:** `ankra_organisation_sso_policy` - whether single sign-on is on, whether it is required, and the break-glass members. A plan that requires it before anybody has signed in through it is refused. Destroy changes nothing.
+* **New Resource:** `ankra_organisation_sso_group_mappings` - organisation role by identity provider group.
+* **New Data Source:** `ankra_organisation_sso` - the organisation's single sign-on settings, with the redirect URI to register.
+
 ## 0.7.1 (2026-12-23)
 
 SECURITY:

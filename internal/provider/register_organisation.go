@@ -9,7 +9,7 @@ import (
 )
 
 // organisationResources are the organisation itself, its members, roles, tokens, secret slots, projects, OIDC trust policies, MCP servers,
-// CI and AI review settings, the AI ticket desk and its sync connections, and the pipeline and provenance policies.
+// CI and AI review settings, the AI ticket desk and its sync connections, the pipeline and provenance policies, and single sign-on.
 func organisationResources() []func() resource.Resource {
 	return []func() resource.Resource{
 		NewOrganisationResource,
@@ -34,6 +34,11 @@ func organisationResources() []func() resource.Resource {
 		NewAITicketSyncConnectionResource,
 		NewPipelinePolicyResource,
 		NewProvenancePolicyResource,
+		NewOrganisationSSOConnectionResource,
+		NewOrganisationSSODomainResource,
+		NewOrganisationSSODomainVerificationResource,
+		NewOrganisationSSOPolicyResource,
+		NewOrganisationSSOGroupMappingsResource,
 	}
 }
 
@@ -49,5 +54,6 @@ func organisationDataSources() []func() datasource.DataSource {
 		NewProjectsDataSource,
 		NewOIDCTrustPoliciesDataSource,
 		NewClusterAccessPolicyDataSource,
+		NewOrganisationSSODataSource,
 	}
 }

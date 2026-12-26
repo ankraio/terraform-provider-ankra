@@ -19,6 +19,7 @@ func TestMain(m *testing.M) {
 	bastionAllowedIPsPollInterval = 10 * time.Millisecond
 	catalogueProvisioningPollInterval = 10 * time.Millisecond
 	clusterGonePollInterval = 10 * time.Millisecond
+	ssoVerificationPollInterval = 10 * time.Millisecond
 	managedPoolPollInterval = 10 * time.Millisecond
 	managedServicePollInterval = 10 * time.Millisecond
 	managedStepErrorPatience = 0
