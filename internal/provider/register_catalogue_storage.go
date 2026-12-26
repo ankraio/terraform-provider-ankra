@@ -15,8 +15,10 @@ func catalogueAndStorageResources() []func() resource.Resource {
 		NewStackProfileVersionResource,
 		NewStackProfileShareResource,
 		NewStackProfileLogoResource,
+		NewStackProfilePlacementResource,
 		NewBackupVaultResource,
 		NewStackBackupProtectionResource,
+		NewDisasterRecoveryPairResource,
 		NewObjectStorageBucketResource,
 		NewRegistryProjectResource,
 		NewRegistryRobotResource,
@@ -27,7 +29,9 @@ func catalogueAndStorageResources() []func() resource.Resource {
 func catalogueAndStorageDataSources() []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewStackProfilesDataSource,
+		NewHubCatalogueDataSource,
 		NewBackupVaultsDataSource,
+		NewDisasterRecoveryPairDataSource,
 		NewObjectStorageBucketsDataSource,
 		NewRegistryProjectsDataSource,
 		NewRegistryRobotsDataSource,
