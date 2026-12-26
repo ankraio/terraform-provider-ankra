@@ -9,6 +9,8 @@ FEATURES:
 * **New Resources:** `ankra_cluster_description` (a cluster's description; destroy clears it), `ankra_cluster_archive` (archived while the resource exists; destroy unarchives) and `ankra_cluster_ai_insights_settings` (whether Ankra's AI looks for problems on its own, and a pause; destroy leaves both as they are).
 * **New Resource:** `ankra_cluster_context_repo` - a repository Ankra's AI reads for context when it works on a cluster. Destroy removes it from the context.
 * Creating one of these settings over a stored one that differs from the configuration is refused, so import it first.
+* **New Resource:** `ankra_application_env_value` - one plain environment variable of an application: the default every environment shares, or one environment's own value (`environment_id`). The value is stored in state in plain text, so a credential belongs in `ankra_application_env_secret`. Destroying an environment's own value makes the shared default apply there again.
+* Creating it over a stored value that differs from the configuration is refused, so import it first.
 
 ENHANCEMENTS:
 
