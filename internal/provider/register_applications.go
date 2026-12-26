@@ -29,6 +29,8 @@ func applicationResources() []func() resource.Resource {
 		NewApplicationDatabaseBackupResource,
 		NewApplicationProvenancePolicyResource,
 		NewPipelineWorkspaceProfilesResource,
+		NewApplicationEnvValueResource,
+		NewApplicationOverviewLayoutResource,
 	}
 }
 
