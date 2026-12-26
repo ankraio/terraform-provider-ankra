@@ -7,11 +7,13 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 const placementProfileID = "7b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"
@@ -141,6 +143,75 @@ func TestAccStackProfilePlacement_switchedOff(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: fake.config(`selector = { team = "shop" }`), ExpectError: regexp.MustCompile(`not switched\s+on for this organisation`)},
+		},
+	})
+}
+
+func TestAccStackProfilePlacement_refusesInvalidNames(t *testing.T) {
+	fake := newStackProfilePlacementFake(t)
+	tooLong := strings.Repeat("a", 64)
+	const selector = "selector = { team = \"shop\" }\n"
+	steps := []resource.TestStep{}
+	for _, refusal := range []struct{ body, message string }{
+		{selector + `stack_name = "Not Valid"`, "Invalid stack_name"},
+		{selector + `stack_name = "shop-"`, "Invalid stack_name"},
+		{selector + `stack_name = "shop.web"`, "Invalid stack_name"},
+		{selector + `stack_name = ""`, "Invalid stack_name"},
+		{selector + `stack_name = "` + tooLong + `"`, "Invalid stack_name"},
+		{selector + `spread_by = "Zone"`, "Invalid spread_by"},
+		{selector + `spread_by = "` + tooLong + `"`, "Invalid spread_by"},
+		{selector + `spread_by = "environment"`, `not\s+one`},
+		{`selector = { Team = "shop" }`, `Label\s+key\s+"Team"`},
+		{`selector = { ` + tooLong + ` = "shop" }`, `Label\s+key`},
+		{`selector = { team = "my shop" }`, `Label\s+value\s+"my\s+shop"`},
+		{`selector = { environment = "" }`, `Label\s+value`},
+	} {
+		steps = append(steps, resource.TestStep{Config: fake.config(refusal.body), PlanOnly: true, ExpectError: regexp.MustCompile(refusal.message)})
+	}
+	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
+	if fake.writes != 0 {
+		t.Fatalf("a refused configuration wrote %d times", fake.writes)
+	}
+}
+
+func TestAccStackProfilePlacement_acceptsTheLongestNames(t *testing.T) {
+	fake := newStackProfilePlacementFake(t)
+	longest := strings.Repeat("a", 63)
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: fake.config(`selector = { environment = "Production", "example.com/team_name" = "Shop_1.a" }
+  spread_by = "` + longest + `"
+  stack_name = "` + longest + `"`),
+				Check: resource.TestCheckResourceAttr("ankra_stack_profile_placement.test", "stack_name", longest)},
+			{Config: fake.config(`selector = { team = "s" }
+  spread_by = "z"
+  stack_name = "s"`)},
+		},
+	})
+}
+
+func TestAccStackProfilePlacement_unknownNames(t *testing.T) {
+	fake := newStackProfilePlacementFake(t)
+	const address = "ankra_stack_profile_placement.test"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: `
+resource "terraform_data" "name" {
+  input = "shop"
+}
+` + fake.config(`selector = { team = terraform_data.name.output }
+  spread_by = terraform_data.name.output
+  stack_name = terraform_data.name.output`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectUnknownValue(address, tfjsonpath.New("stack_name")),
+					plancheck.ExpectUnknownValue(address, tfjsonpath.New("spread_by")),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(address, "stack_name", "shop"),
+					resource.TestCheckResourceAttr(address, "selector.team", "shop"),
+				)},
 		},
 	})
 }

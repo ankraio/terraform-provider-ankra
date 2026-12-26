@@ -25,6 +25,10 @@ import (
 // spelling would never match the stored pair.
 var disasterRecoveryUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// disasterRecoveryStackNamePattern asks for a name and nothing more: the
+// platform takes the name of any stack the primary cluster runs.
+var disasterRecoveryStackNamePattern = regexp.MustCompile(`\S`)
+
 // disasterRecoveryStandbySide is the active side of a pair that failed over.
 const disasterRecoveryStandbySide = "standby"
 
@@ -101,7 +105,7 @@ func (pairResource *disasterRecoveryPairResource) Schema(_ context.Context, _ re
 				MarkdownDescription: "Name of the stack on the primary cluster. A stack has at most one pair. Changing it needs a replacement.",
 				Required:            true,
 				PlanModifiers:       replace,
-				Validators:          []validator.String{alertDNSTrimmedValidator{}, costStringLengthValidator{minimum: 1, maximum: 255}},
+				Validators:          []validator.String{alertDNSTrimmedValidator{}, deployPatternValidator{subject: "stack_name", pattern: disasterRecoveryStackNamePattern}},
 			},
 			"dns_record_id": schema.StringAttribute{
 				MarkdownDescription: "Record of the organisation's DNS zone that a failover points at the standby (`ankra_organisation_dns_record`). " +

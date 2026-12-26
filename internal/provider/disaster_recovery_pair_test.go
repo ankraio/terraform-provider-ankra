@@ -10,6 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -197,6 +202,37 @@ func TestAccDisasterRecoveryPair_failedOver(t *testing.T) {
 	})
 	if fake.creates != 1 || fake.deletes != 1 {
 		t.Fatalf("the pair was replaced after a failover: %d creates, %d deletes", fake.creates, fake.deletes)
+	}
+}
+
+func TestDisasterRecoveryPairStackName(t *testing.T) {
+	response := &frameworkresource.SchemaResponse{}
+	NewDisasterRecoveryPairResource().Schema(t.Context(), frameworkresource.SchemaRequest{}, response)
+	stackName, isString := response.Schema.Attributes["stack_name"].(schema.StringAttribute)
+	if !isString {
+		t.Fatal("stack_name is not a string attribute")
+	}
+	for name, testCase := range map[string]struct {
+		value     types.String
+		isRefused bool
+	}{
+		"a name":                {value: types.StringValue("shop")},
+		"a name with a capital": {value: types.StringValue("Shop v2")},
+		"a long name":           {value: types.StringValue(strings.Repeat("a", 300))},
+		"unknown":               {value: types.StringUnknown()},
+		"empty":                 {value: types.StringValue(""), isRefused: true},
+		"only a space":          {value: types.StringValue(" "), isRefused: true},
+		"a space around it":     {value: types.StringValue("shop "), isRefused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := &validator.StringResponse{}
+			for _, check := range stackName.Validators {
+				check.ValidateString(t.Context(), validator.StringRequest{Path: path.Root("stack_name"), ConfigValue: testCase.value}, result)
+			}
+			if result.Diagnostics.HasError() != testCase.isRefused {
+				t.Fatalf("refused = %t: %v", result.Diagnostics.HasError(), result.Diagnostics)
+			}
+		})
 	}
 }
 

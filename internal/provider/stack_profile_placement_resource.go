@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -28,6 +29,18 @@ import (
 const stackProfilePlacementOffDetail = "Stack profile placement is not enabled for this organisation."
 
 const stackProfilePlacementMaximumLabels = 16
+
+// stackProfilePlacementEnvironmentKey selects on the cluster's environment.
+// No cluster label carries it, so a placement cannot spread across it.
+const stackProfilePlacementEnvironmentKey = "environment"
+
+// The platform's own rules for a stack name, a cluster label's key and its
+// value, each with its limit of 63 characters.
+var (
+	stackProfilePlacementStackNamePattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	stackProfilePlacementLabelKeyPattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9._/-]{0,61}[a-z0-9])?$`)
+	stackProfilePlacementLabelValuePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$`)
+)
 
 var (
 	_ resource.Resource                   = (*stackProfilePlacementResource)(nil)
@@ -78,9 +91,11 @@ func (placement *stackProfilePlacementResource) Schema(_ context.Context, _ reso
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"selector": schema.MapAttribute{
-				MarkdownDescription: "Labels a cluster must all carry, 1 to 16. `environment` matches the cluster's environment, any other key a cluster label.",
-				Required:            true,
-				ElementType:         types.StringType,
+				MarkdownDescription: "Labels a cluster must all carry, 1 to 16. `environment` matches the cluster's environment, any other key a cluster label. " +
+					"A key is 1 to 63 lower-case letters, digits, `.`, `_`, `-` or `/`, and a value 1 to 63 letters, digits, `.`, `_` or `-`; " +
+					"both start and end with a letter or digit.",
+				Required:    true,
+				ElementType: types.StringType,
 			},
 			"max_clusters": schema.Int64Attribute{
 				MarkdownDescription: "At most this many clusters carry the profile, 1 to 10000. Unset is no limit. Lowering it takes the profile off no cluster.",
@@ -88,9 +103,10 @@ func (placement *stackProfilePlacementResource) Schema(_ context.Context, _ reso
 				Validators:          []validator.Int64{alertDNSRangeValidator{minimum: 1, maximum: 10000}},
 			},
 			"spread_by": schema.StringAttribute{
-				MarkdownDescription: "A cluster label: new clusters are picked across its values in turn, so a cap fills every zone or team before doubling up on one.",
-				Optional:            true,
-				Validators:          []validator.String{costStringLengthValidator{minimum: 1, maximum: 317}},
+				MarkdownDescription: "A cluster label: new clusters are picked across its values in turn, so a cap fills every zone or team before doubling up on one. " +
+					"It follows the rule of a `selector` key and cannot be `environment`.",
+				Optional:   true,
+				Validators: []validator.String{deployPatternValidator{subject: "spread_by", pattern: stackProfilePlacementLabelKeyPattern}},
 			},
 			"version": schema.Int64Attribute{
 				MarkdownDescription: "Hold the clusters on this version of the profile. Unset follows the profile's current version. A deprecated version is refused.",
@@ -98,9 +114,9 @@ func (placement *stackProfilePlacementResource) Schema(_ context.Context, _ reso
 				Validators:          []validator.Int64{alertDNSRangeValidator{minimum: 1, maximum: 2147483647}},
 			},
 			"stack_name": schema.StringAttribute{
-				MarkdownDescription: "Name of the stack on each cluster, 1 to 63 lower-case letters, digits and hyphens. Unset uses the profile's own name.",
+				MarkdownDescription: "Name of the stack on each cluster, 1 to 63 lower-case letters, digits and hyphens, starting and ending with a letter or digit. Unset uses the profile's own name.",
 				Optional:            true,
-				Validators:          []validator.String{costStringLengthValidator{minimum: 1, maximum: 63}},
+				Validators:          []validator.String{deployPatternValidator{subject: "stack_name", pattern: stackProfilePlacementStackNamePattern}},
 			},
 			"parameters": schema.MapAttribute{
 				MarkdownDescription: "Values of the profile's parameters, by name. They are stored in plain text. A secret parameter takes only a " +
@@ -114,13 +130,30 @@ func (placement *stackProfilePlacementResource) Schema(_ context.Context, _ reso
 
 func (placement *stackProfilePlacementResource) ValidateConfig(ctx context.Context, request resource.ValidateConfigRequest, response *resource.ValidateConfigResponse) {
 	var selector types.Map
+	var spreadBy types.String
 	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("selector"), &selector)...)
+	response.Diagnostics.Append(request.Config.GetAttribute(ctx, path.Root("spread_by"), &spreadBy)...)
+	if spreadBy.ValueString() == stackProfilePlacementEnvironmentKey {
+		response.Diagnostics.AddAttributeError(path.Root("spread_by"), "Invalid spread_by",
+			"spread_by must be a cluster label, and environment is not one: it is set on the cluster itself.")
+	}
 	if response.Diagnostics.HasError() || selector.IsNull() || selector.IsUnknown() {
 		return
 	}
 	if count := len(selector.Elements()); count == 0 || count > stackProfilePlacementMaximumLabels {
 		response.Diagnostics.AddAttributeError(path.Root("selector"), "Invalid selector",
 			fmt.Sprintf("A selector takes 1 to %d labels. An empty one would match no cluster.", stackProfilePlacementMaximumLabels))
+	}
+	for key, element := range selector.Elements() {
+		if !stackProfilePlacementLabelKeyPattern.MatchString(key) {
+			response.Diagnostics.AddAttributeError(path.Root("selector").AtMapKey(key), "Invalid selector label",
+				fmt.Sprintf("Label key %q is not valid: use 1 to 63 lower-case letters, digits, '.', '_', '-' or '/', starting and ending with a letter or digit.", key))
+		}
+		value, isString := element.(types.String)
+		if isString && !value.IsUnknown() && !stackProfilePlacementLabelValuePattern.MatchString(value.ValueString()) {
+			response.Diagnostics.AddAttributeError(path.Root("selector").AtMapKey(key), "Invalid selector label",
+				fmt.Sprintf("Label value %q for %q is not valid: use 1 to 63 letters, digits, '.', '_' or '-', starting and ending with a letter or digit.", value.ValueString(), key))
+		}
 	}
 }
 
