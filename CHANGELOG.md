@@ -1,3 +1,12 @@
+## 0.8.0 (Unreleased)
+
+FEATURES:
+
+* **New Resources:** `ankra_project_waf` (a project's edge WAF policy, which every hosted zone of the project without a policy of its own follows; destroy makes them inherit again) and `ankra_project_waf_rule` (a block, allow or skip rule for every hosted zone of a project). A create adopts a matching policy and refuses to replace a different one. Need the edge WAF on for the organisation.
+* **New Resource:** `ankra_cluster_group` - a set of clusters roles are assigned over, listed with `cluster_ids` or selected with `selector`, both changed in place. The platform cannot change its name, slug or description, so those replace it. Destroying or replacing a group retires the role assignments made over it, and the plan warns when it would. Import by slug or ID.
+* **New Data Source:** `ankra_cluster_groups` - the organisation's cluster groups.
+* **New Data Source:** `ankra_dns_domains` - every DNS zone the organisation reaches, across all its providers, optionally of one provider or one cluster. A provider that cannot be read is listed in `errors` and raised as a warning.
+
 ## 0.7.1 (2026-12-23)
 
 SECURITY:
