@@ -2,6 +2,8 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
 * **New Resource:** `ankra_application_env_value` - one plain environment variable of an application: the default every environment shares, or one environment's own value (`environment_id`). The value is stored in state in plain text, so a credential belongs in `ankra_application_env_secret`. Destroying an environment's own value makes the shared default apply there again.
 * **New Resource:** `ankra_application_overview_layout` - the layout of an application's Overview page as JSON. Every apply that changes it saves a new version; destroy puts Ankra's own layout back and keeps the versions.
 * Creating either over a stored value or layout that differs from the configuration is refused, so import it first.
