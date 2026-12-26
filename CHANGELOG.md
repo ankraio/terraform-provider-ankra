@@ -2,6 +2,8 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
 * **New Resources:** `ankra_project_waf` (a project's edge WAF policy, which every hosted zone of the project without a policy of its own follows; destroy makes them follow the zone above again, which can end inspection or blocking, so the plan warns) and `ankra_project_waf_rule` (a block, allow or skip rule for every hosted zone of a project). A create adopts a matching policy and refuses to replace a different one. Need the edge WAF on for the organisation.
 * **New Resource:** `ankra_cluster_group` - a set of clusters roles are assigned over, listed with `cluster_ids` or selected with `selector`, both changed in place. The platform cannot change its name, slug or description, so those replace it. Destroying or replacing a group retires the role assignments made over it, and the plan warns when it would. Import by slug or ID.
 * **New Data Source:** `ankra_cluster_groups` - the organisation's cluster groups.
