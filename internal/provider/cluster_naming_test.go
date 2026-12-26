@@ -55,6 +55,10 @@ func TestAccClusterRenamesInPlace(t *testing.T) {
 				return fake.providerBlock() + fmt.Sprintf("resource %q \"test\" {\n  name = %q\n  %s%s\n}\n", lane.resourceType, name, description, lane.arguments)
 			}
 			update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)}}
+			unchanged := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			describe := func(description string) func() {
+				return func() { fake.clusters["00000000-0000-0000-0000-000000000001"].description = description }
+			}
 			stored := func(name, description string) resource.TestCheckFunc {
 				return resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "name", name),
@@ -72,7 +76,13 @@ func TestAccClusterRenamesInPlace(t *testing.T) {
 				Steps: []resource.TestStep{
 					{Config: config("tf-one", ""), Check: stored("tf-one", "")},
 					{Config: config("tf-two", `description = "The shop"`), ConfigPlanChecks: update, Check: stored("tf-two", "The shop")},
+					{PreConfig: describe("Edited in Ankra"), Config: config("tf-two", `description = "The shop"`), ConfigPlanChecks: update,
+						Check: stored("tf-two", "The shop")},
+					{PreConfig: describe(""), Config: config("tf-two", `description = " The shop "`), ConfigPlanChecks: update,
+						Check: stored("tf-two", "The shop")},
 					{Config: config("tf-two", ""), ConfigPlanChecks: update, Check: stored("tf-two", "")},
+					{PreConfig: describe("Edited in Ankra"), Config: config("tf-two", ""), ConfigPlanChecks: unchanged,
+						Check: stored("tf-two", "Edited in Ankra")},
 				},
 			})
 		})

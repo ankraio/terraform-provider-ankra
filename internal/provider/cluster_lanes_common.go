@@ -223,6 +223,7 @@ func (laneResource *laneClusterResource[Model]) Read(ctx context.Context, reques
 	if cluster.Name != "" {
 		common.Name = types.StringValue(cluster.Name)
 	}
+	common.Description = refreshedClusterDescription(common.Description, cluster)
 	applyClusterIdentity(&common.State, &common.Kind, &common.ProjectID, apiClient, cluster)
 	common.refresh(ctx, updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)

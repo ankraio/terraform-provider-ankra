@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -29,9 +30,22 @@ func clusterNameAttribute() schema.StringAttribute {
 func clusterDescriptionAttribute() schema.StringAttribute {
 	return schema.StringAttribute{
 		MarkdownDescription: "Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. " +
+			"A change made outside Terraform shows in the next plan, but only while this argument is set. " +
 			"Manage it here or with `ankra_cluster_description`, not with both.",
 		Optional: true,
 	}
+}
+
+// refreshedClusterDescription is the description a refresh records. One that
+// was never set stays unset, so a description written elsewhere plans no
+// change. The platform trims a description, so whitespace around it is no
+// drift either.
+func refreshedClusterDescription(current types.String, cluster *client.Cluster) types.String {
+	stored := clusterSettingsValueOr(cluster.Description, "")
+	if current.IsNull() || strings.TrimSpace(current.ValueString()) == strings.TrimSpace(stored) {
+		return current
+	}
+	return optionalString(stored)
 }
 
 // renameClusterInPlace renames the cluster when the planned name differs

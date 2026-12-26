@@ -211,6 +211,7 @@ func (scalewayResource *scalewayClusterResource) Read(ctx context.Context, reque
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, scalewayResource.client, cluster)
 	state.refresh(ctx, updateChannelTarget{apiClient: scalewayResource.client, lane: client.LaneScaleway, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)

@@ -534,6 +534,7 @@ func (clusterResource *managedClusterResource) Read(ctx context.Context, request
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, apiClient, cluster)
 
 	pools, err := apiClient.ListManagedNodePools(ctx, state.Provider.ValueString(), clusterID)

@@ -51,7 +51,7 @@ output "ovh_cluster_id" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `control_plane_flavor_id` (String) OVH flavor for control-plane nodes.
-- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. A change made outside Terraform shows in the next plan, but only while this argument is set. Manage it here or with `ankra_cluster_description`, not with both.
 - `dhcp_end` (String) Last address of the private subnet's DHCP range.
 - `dhcp_start` (String) First address of the private subnet's DHCP range.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.

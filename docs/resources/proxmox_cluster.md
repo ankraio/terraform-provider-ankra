@@ -51,7 +51,7 @@ resource "ankra_proxmox_cluster" "example" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `control_plane_instance_type` (String) Size of control-plane VMs.
-- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. Manage it here or with `ankra_cluster_description`, not with both.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. A change made outside Terraform shows in the next plan, but only while this argument is set. Manage it here or with `ankra_cluster_description`, not with both.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.
 - `etcd_instance_type` (String) Size of dedicated etcd VMs.
 - `etcd_node_count` (Number) Number of dedicated etcd nodes when `etcd_topology` is `external`.
