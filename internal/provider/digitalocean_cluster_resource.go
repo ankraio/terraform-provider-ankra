@@ -194,6 +194,7 @@ func (digitalOceanResource *digitalOceanClusterResource) Read(ctx context.Contex
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, digitalOceanResource.client, cluster)
 	state.refresh(ctx, updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)
@@ -216,6 +217,9 @@ func (digitalOceanResource *digitalOceanClusterResource) Update(ctx context.Cont
 	}
 	target := updateChannelTarget{apiClient: digitalOceanResource.client, lane: client.LaneDigitalOcean,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, digitalOceanResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

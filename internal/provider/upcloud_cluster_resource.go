@@ -194,6 +194,7 @@ func (upCloudResource *upCloudClusterResource) Read(ctx context.Context, request
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, upCloudResource.client, cluster)
 	state.refresh(ctx, updateChannelTarget{apiClient: upCloudResource.client, lane: client.LaneUpCloud, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)
@@ -216,6 +217,9 @@ func (upCloudResource *upCloudClusterResource) Update(ctx context.Context, reque
 	}
 	target := updateChannelTarget{apiClient: upCloudResource.client, lane: client.LaneUpCloud,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, upCloudResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}
