@@ -2,6 +2,8 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
 * **New Resource:** `ankra_stack_profile_placement` - which clusters a stack profile belongs on, by label. Setting it deploys nothing, and destroying it leaves deployed stacks where they are. Creating it over a different stored rule is refused, so import it first.
 * **New Resource:** `ankra_disaster_recovery_pair` - links a stack to a warm standby on a second cluster. Syncing and failing over stay with a person. Destroying it leaves the standby stack, its data and the DNS record as they are. A change that would replace the pair is refused unless `allow_replacement = true`, and always after a failover, because the new pair counts as never synced and leaves the stack without a failover.
 * **New Data Source:** `ankra_disaster_recovery_pair` - a pair and its readiness.
