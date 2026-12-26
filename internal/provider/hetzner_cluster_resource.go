@@ -194,6 +194,7 @@ func (hetznerResource *hetznerClusterResource) Read(ctx context.Context, request
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, hetznerResource.client, cluster)
 	state.refresh(ctx, updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)
@@ -216,6 +217,9 @@ func (hetznerResource *hetznerClusterResource) Update(ctx context.Context, reque
 	}
 	target := updateChannelTarget{apiClient: hetznerResource.client, lane: client.LaneHetzner,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, hetznerResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

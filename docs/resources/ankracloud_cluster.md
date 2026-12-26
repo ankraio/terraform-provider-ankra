@@ -36,7 +36,7 @@ resource "ankra_ankracloud_cluster" "example" {
 
 - `bastion_plan` (String) Plan of the bastion host.
 - `control_plane_plan` (String) Plan of control-plane nodes.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `zone` (String) Ankra Cloud zone.
 
 ### Optional
@@ -46,7 +46,7 @@ resource "ankra_ankracloud_cluster" "example" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `credential_id` (String) Ankra Cloud credential id. Unset uses the organisation's built-in Ankra Cloud credential.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. A change made outside Terraform shows in the next plan, but only while this argument is set. Manage it here or with `ankra_cluster_description`, not with both.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.
 - `etcd_node_count` (Number) Number of dedicated etcd nodes when `etcd_topology` is `external`.
 - `etcd_plan` (String) Plan of dedicated etcd nodes. Required when `etcd_topology` is `external`.

@@ -37,6 +37,9 @@ type mockPlatform struct {
 	// failAfterRegister registers the cluster and then answers 502, the way
 	// a proxy does when the connection drops mid-import.
 	failAfterRegister bool
+	// refuseRename answers a rename the way the platform does for a cluster
+	// connected to a Git repository.
+	refuseRename bool
 
 	imports      int
 	deletes      int
@@ -60,6 +63,8 @@ func newMockPlatform(t *testing.T) (*mockPlatform, *httptest.Server) {
 			platform.handleImport(writer, request)
 		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/clusters":
 			_, _ = writer.Write([]byte(writeClusterListing(platform.clusters, request.URL.Query())))
+		case request.Method == http.MethodPatch && strings.HasSuffix(request.URL.Path, "/name"):
+			platform.handleRename(writer, request)
 		case request.Method == http.MethodDelete && strings.HasPrefix(request.URL.Path, "/api/v1/clusters/"):
 			name := strings.TrimPrefix(request.URL.Path, "/api/v1/clusters/")
 			for id, clusterName := range platform.clusters {
@@ -75,6 +80,24 @@ func newMockPlatform(t *testing.T) (*mockPlatform, *httptest.Server) {
 		}
 	}))
 	return platform, server
+}
+
+func (platform *mockPlatform) handleRename(writer http.ResponseWriter, request *http.Request) {
+	if platform.refuseRename {
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = writer.Write([]byte(`{"detail":"The cluster is connected to a Git repository and cannot be renamed"}`))
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(request.Body).Decode(&body) != nil {
+		writer.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/v1/org/clusters/imported/"), "/name")
+	platform.clusters[id] = body.Name
+	_, _ = fmt.Fprintf(writer, `{"cluster_id":%q,"name":%q,"changed":true}`, id, body.Name)
 }
 
 func (platform *mockPlatform) handleImport(writer http.ResponseWriter, request *http.Request) {

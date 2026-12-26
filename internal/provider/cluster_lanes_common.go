@@ -63,8 +63,8 @@ type laneClusterCommonModel struct {
 // day-2 sizing goes through ankra_node_group instead.
 func laneClusterAttributes(laneDisplayName string) map[string]schema.Attribute {
 	attributes := identityAttributes()
-	attributes["name"] = withStringValidators(requiredReplaceString("Name of the cluster."), laneNameValidator{})
-	attributes["description"] = optionalReplaceString("Description of the cluster.")
+	attributes["name"] = withStringValidators(clusterNameAttribute(), laneNameValidator{})
+	attributes["description"] = clusterDescriptionAttribute()
 	attributes["distribution"] = withStringValidators(defaultedReplaceString(
 		"Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.", "kubeadm"),
 		laneOneOf(laneDistributions...))
@@ -223,6 +223,7 @@ func (laneResource *laneClusterResource[Model]) Read(ctx context.Context, reques
 	if cluster.Name != "" {
 		common.Name = types.StringValue(cluster.Name)
 	}
+	common.Description = refreshedClusterDescription(common.Description, cluster)
 	applyClusterIdentity(&common.State, &common.Kind, &common.ProjectID, apiClient, cluster)
 	common.refresh(ctx, updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)
@@ -235,7 +236,8 @@ func (laneResource *laneClusterResource[Model]) Read(ctx context.Context, reques
 
 // Update carries through the arguments that can change in place
 // (force_destroy, wait_for_ready, accept_volume_data_loss: they affect future
-// operations rather than the running cluster), stores a changed
+// operations rather than the running cluster), renames and describes the
+// cluster in place, stores a changed
 // kubernetes_update_channel, and adopts the configured
 // creation arguments right after an import. Any other change to a creation
 // argument replaces the cluster, so it never reaches here.
@@ -251,6 +253,9 @@ func (laneResource *laneClusterResource[Model]) Update(ctx context.Context, requ
 	}
 	common := laneResource.definition.common(&plan)
 	target := updateChannelTarget{apiClient: apiClient, lane: laneResource.definition.lane, clusterID: laneClusterID(common)}
+	if !applyClusterNaming(ctx, apiClient, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &common.clusterUpdateChannelModel) {
 		return
 	}
