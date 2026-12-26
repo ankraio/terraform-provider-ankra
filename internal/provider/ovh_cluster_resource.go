@@ -204,6 +204,7 @@ func (ovhResource *ovhClusterResource) Read(ctx context.Context, request resourc
 	if cluster.Name != "" {
 		state.Name = types.StringValue(cluster.Name)
 	}
+	state.Description = refreshedClusterDescription(state.Description, cluster)
 	applyClusterIdentity(&state.State, &state.Kind, &state.ProjectID, ovhResource.client, cluster)
 	state.refresh(ctx, updateChannelTarget{apiClient: ovhResource.client, lane: client.LaneOVH, clusterID: cluster.ID},
 		request.Private, response.Private, &response.Diagnostics)
@@ -226,6 +227,9 @@ func (ovhResource *ovhClusterResource) Update(ctx context.Context, request resou
 	}
 	target := updateChannelTarget{apiClient: ovhResource.client, lane: client.LaneOVH,
 		clusterID: originalLaneClusterID(plan.ClusterID, plan.ID)}
+	if !applyClusterNaming(ctx, ovhResource.client, target.clusterID, request, response) {
+		return
+	}
 	if !applyUpdateChannelChange(ctx, target, request, response, &plan.clusterUpdateChannelModel) {
 		return
 	}

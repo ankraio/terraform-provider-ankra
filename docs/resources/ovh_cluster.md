@@ -40,7 +40,7 @@ output "ovh_cluster_id" {
 ### Required
 
 - `credential_id` (String) OVH API credential id used to provision the cluster.
-- `name` (String) Name of the cluster.
+- `name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes.
 - `region` (String) OVH region (e.g. `GRA11`, `SBG5`).
 - `ssh_key_credential_id` (String) SSH key credential id to attach to the cluster nodes.
 
@@ -51,7 +51,7 @@ output "ovh_cluster_id" {
 - `cni` (String) Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.
 - `control_plane_count` (Number) Number of control-plane nodes.
 - `control_plane_flavor_id` (String) OVH flavor for control-plane nodes.
-- `description` (String) Description of the cluster.
+- `description` (String) Description of the cluster. Changing it changes the cluster in place, and unsetting it clears the description. A change made outside Terraform shows in the next plan, but only while this argument is set. Manage it here or with `ankra_cluster_description`, not with both.
 - `dhcp_end` (String) Last address of the private subnet's DHCP range.
 - `dhcp_start` (String) First address of the private subnet's DHCP range.
 - `distribution` (String) Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.

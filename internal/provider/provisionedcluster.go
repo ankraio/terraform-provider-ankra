@@ -172,7 +172,7 @@ func commonProvisionedBlocks(ctx context.Context) map[string]schema.Block {
 // cloud's own vocabulary.
 func commonProvisionedAttributes(_ context.Context) map[string]schema.Attribute {
 	attributes := identityAttributes()
-	attributes["name"] = requiredReplaceString("Name of the cluster.")
+	attributes["name"] = clusterNameAttribute()
 	attributes["credential_id"] = requiredReplaceString("Cloud API credential id used to provision the cluster.")
 	attributes["distribution"] = defaultedReplaceString("Kubernetes distribution: `kubeadm` (default, vanilla upstream Kubernetes) or `k3s`.", "kubeadm")
 	attributes["cni"] = defaultedReplaceString("Container network interface. Defaults to `cilium`, the only CNI kubeadm clusters run; set `flannel` or `calico` for k3s clusters.", "cilium")
@@ -194,7 +194,7 @@ func commonProvisionedAttributes(_ context.Context) map[string]schema.Attribute 
 		"GitOps GitHub credential name; commits the generated stack to Git when set with `gitops_repository`.")
 	attributes["gitops_repository"] = optionalReplaceString(
 		"GitOps repository (`owner/name`) to commit the generated stack to.")
-	attributes["description"] = optionalReplaceString("Description of the cluster.")
+	attributes["description"] = clusterDescriptionAttribute()
 	attributes["wait_for_ready"] = waitForReadyAttribute()
 	return addUpdateChannelAttributes(attributes)
 }

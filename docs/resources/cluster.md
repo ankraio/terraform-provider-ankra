@@ -80,7 +80,7 @@ resource "ankra_cluster" "example" {
 
 ### Required
 
-- `cluster_name` (String) Name of the cluster. Changing this forces a new resource.
+- `cluster_name` (String) Name of the cluster. Changing it renames the cluster in place; the cluster is never replaced for it. The platform refuses to rename a cluster that is connected to a Git repository and a cluster on Ankra Cloud: the apply then fails and nothing changes. This resource always connects a repository, so expect the refusal unless the repository was disconnected.
 - `github_branch` (String) Git branch that holds the cluster configuration.
 - `github_credential_name` (String) Name of the stored GitHub credential used to access the repository.
 - `github_repository` (String) GitHub repository (`owner/name`) that holds the cluster configuration.
