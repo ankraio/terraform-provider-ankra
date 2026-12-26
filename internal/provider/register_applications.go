@@ -30,7 +30,6 @@ func applicationResources() []func() resource.Resource {
 		NewApplicationProvenancePolicyResource,
 		NewPipelineWorkspaceProfilesResource,
 		NewApplicationEnvValueResource,
-		NewApplicationOverviewLayoutResource,
 	}
 }
 

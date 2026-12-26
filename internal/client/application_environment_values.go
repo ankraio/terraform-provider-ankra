@@ -18,9 +18,6 @@ const (
 	// ApplicationEnvValueDisabled is the status of a key turned off in an
 	// environment, which gets neither its own nor the shared value.
 	ApplicationEnvValueDisabled = "disabled"
-	// OverviewLayoutByTeam says that the Overview shows a layout the team
-	// saved, not Ankra's own.
-	OverviewLayoutByTeam = "team"
 )
 
 // ApplicationEnvValue is one plain environment variable of an application.
@@ -75,55 +72,4 @@ func (client *Client) RemoveApplicationEnvValue(ctx context.Context, application
 		return client.doRequest(ctx, http.MethodDelete, applicationEnvValuePath(applicationID, "", "/"+url.PathEscape(key)), nil, nil)
 	}
 	return client.doRequest(ctx, http.MethodPost, applicationEnvValuePath(applicationID, environmentID, "/"+url.PathEscape(key)+"/inherit"), nil, nil)
-}
-
-// ApplicationOverviewLayout is what an application's Overview page shows:
-// Ankra's own layout, or the revision the team saved last.
-type ApplicationOverviewLayout struct {
-	OnPage   string                             `json:"on_page"`
-	Revision *ApplicationOverviewLayoutRevision `json:"revision"`
-}
-
-// ApplicationOverviewLayoutRevision is one saved version of a layout.
-type ApplicationOverviewLayoutRevision struct {
-	ID      string `json:"id"`
-	Number  int64  `json:"number"`
-	Content string `json:"content"`
-}
-
-func applicationOverviewLayoutPath(applicationID, suffix string) string {
-	return "/api/v1/org/applications/" + url.PathEscape(applicationID) + "/overview-layout" + suffix
-}
-
-// GetApplicationOverviewLayout reads what the Overview shows.
-func (client *Client) GetApplicationOverviewLayout(ctx context.Context, applicationID string) (*ApplicationOverviewLayout, error) {
-	var layout ApplicationOverviewLayout
-	if requestError := client.doRequest(ctx, http.MethodGet, applicationOverviewLayoutPath(applicationID, ""), nil, &layout); requestError != nil {
-		return nil, requestError
-	}
-	return &layout, nil
-}
-
-// SaveApplicationOverviewLayout saves a new version on top of the revision
-// the caller read (nil on Ankra's layout). The platform refuses, with 409, a
-// save over a revision somebody else saved since.
-func (client *Client) SaveApplicationOverviewLayout(ctx context.Context, applicationID, content string, baseRevisionID *string) (*ApplicationOverviewLayout, error) {
-	body := struct {
-		Content        string  `json:"content"`
-		BaseRevisionID *string `json:"base_revision_id"`
-	}{content, baseRevisionID}
-	var layout ApplicationOverviewLayout
-	if requestError := client.doRequest(ctx, http.MethodPost, applicationOverviewLayoutPath(applicationID, "/versions"), body, &layout); requestError != nil {
-		return nil, requestError
-	}
-	return &layout, nil
-}
-
-// UseAnkraOverviewLayout puts Ankra's own layout back. The saved versions
-// stay.
-func (client *Client) UseAnkraOverviewLayout(ctx context.Context, applicationID string, baseRevisionID *string) error {
-	body := struct {
-		BaseRevisionID *string `json:"base_revision_id"`
-	}{baseRevisionID}
-	return client.doRequest(ctx, http.MethodPost, applicationOverviewLayoutPath(applicationID, "/use-ankra"), body, nil)
 }

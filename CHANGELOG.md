@@ -10,8 +10,7 @@ FEATURES:
 * **New Resource:** `ankra_cluster_context_repo` - a repository Ankra's AI reads for context when it works on a cluster. Destroy removes it from the context.
 * Creating one of these settings over a stored one that differs from the configuration is refused, so import it first.
 * **New Resource:** `ankra_application_env_value` - one plain environment variable of an application: the default every environment shares, or one environment's own value (`environment_id`). The value is stored in state in plain text, so a credential belongs in `ankra_application_env_secret`. Destroying an environment's own value makes the shared default apply there again.
-* **New Resource:** `ankra_application_overview_layout` - the layout of an application's Overview page as JSON. Every apply that changes it saves a new version; destroy puts Ankra's own layout back and keeps the versions.
-* Creating either over a stored value or layout that differs from the configuration is refused, so import it first.
+* Creating it over a stored value that differs from the configuration is refused, so import it first.
 
 ENHANCEMENTS:
 
