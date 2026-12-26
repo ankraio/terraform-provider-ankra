@@ -22,6 +22,7 @@ var (
 	_ resource.Resource                = (*projectWAFResource)(nil)
 	_ resource.ResourceWithConfigure   = (*projectWAFResource)(nil)
 	_ resource.ResourceWithImportState = (*projectWAFResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*projectWAFResource)(nil)
 )
 
 type projectWAFResource struct {
@@ -72,8 +73,10 @@ func (projectWAF *projectWAFResource) Schema(_ context.Context, _ resource.Schem
 		MarkdownDescription: "A project's edge WAF policy, which every hosted zone of the project without a policy of its own " +
 			"(`ankra_organisation_dns_zone_waf`) follows. A project without one lets its zones follow the zones above them.\n\n" +
 			"Creating the resource adopts a policy the project already has when it matches the configuration, and is refused when it " +
-			"differs: import it first. Destroy removes the project's policy, so its zones follow the zones above them again; it does " +
-			"not turn inspection off. A policy removed outside Terraform plans it again. The provider needs no `project_id` for this " +
+			"differs: import it first. A policy removed outside Terraform plans it again.\n\n" +
+			"~> **Destroy can end the protection of the project's zones.** It removes the project's policy, and every zone that followed it then " +
+			"follows the zone above it. Where that zone is `off`, inspection stops; where it is `monitor`, a project that blocked no longer does. " +
+			"To keep the zones protected, give them or the zone above them a policy first. The plan warns.\n\nThe provider needs no `project_id` for this " +
 			"resource. " + organisationWAFFlagNote,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -86,6 +89,29 @@ func (projectWAF *projectWAFResource) Schema(_ context.Context, _ resource.Schem
 			"sensitivity": organisationWAFSensitivityAttribute(),
 		},
 	}
+}
+
+// ModifyPlan warns when the project is about to lose its policy, because the
+// zones above decide from then on.
+func (projectWAF *projectWAFResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() {
+		return
+	}
+	var state projectWAFModel
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() || state.Mode.ValueString() == "off" {
+		return
+	}
+	if !request.Plan.Raw.IsNull() {
+		var plannedProject types.String
+		response.Diagnostics.Append(request.Plan.GetAttribute(ctx, path.Root("project_id"), &plannedProject)...)
+		if response.Diagnostics.HasError() || plannedProject.Equal(state.ProjectID) {
+			return
+		}
+	}
+	response.Diagnostics.AddWarning("Project "+state.ProjectID.ValueString()+" loses its edge WAF policy",
+		"Its zones without a policy of their own now follow this project's "+state.Mode.ValueString()+" policy. After this apply they follow the "+
+			"zone above them: inspection stops where that zone is off, and nothing is blocked where it is monitor.")
 }
 
 func (projectWAF *projectWAFResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {

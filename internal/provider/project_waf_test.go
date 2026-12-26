@@ -256,3 +256,25 @@ func TestAccProjectWAFRuleValidation(t *testing.T) {
 	}
 	resource.ParallelTest(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, Steps: steps})
 }
+
+// TestAccProjectWAFDestroyWarns: without its own policy a project follows the
+// zones above it, which can end inspection. A policy that is off protects
+// nothing, so removing that one is quiet.
+func TestAccProjectWAFDestroyWarns(t *testing.T) {
+	for mode, want := range map[string]int{"block": 1, "monitor": 1, "off": 0} {
+		t.Run(mode, func(subtest *testing.T) {
+			fake := newProjectWAFFake(subtest)
+			warnings := &addonFixWarnings{}
+			resource.ParallelTest(subtest, resource.TestCase{
+				ProtoV6ProviderFactories: warnings.factories(),
+				Steps: []resource.TestStep{
+					{Config: projectWAFPolicyConfig(fake, mode)},
+					{PreConfig: warnings.reset, Config: projectWAFPolicyConfig(fake, mode), Destroy: true},
+				},
+			})
+			if found := warnings.count("inspection stops where that zone is off"); (found > 0) != (want > 0) {
+				subtest.Errorf("destroying a %s policy gave %d warnings, want warning %t", mode, found, want > 0)
+			}
+		})
+	}
+}

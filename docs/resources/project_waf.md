@@ -4,14 +4,20 @@ page_title: "ankra_project_waf Resource - ankra"
 subcategory: ""
 description: |-
   A project's edge WAF policy, which every hosted zone of the project without a policy of its own (ankra_organisation_dns_zone_waf) follows. A project without one lets its zones follow the zones above them.
-  Creating the resource adopts a policy the project already has when it matches the configuration, and is refused when it differs: import it first. Destroy removes the project's policy, so its zones follow the zones above them again; it does not turn inspection off. A policy removed outside Terraform plans it again. The provider needs no project_id for this resource. The edge WAF ships behind the organisation's edge_waf flag: while it is off, every edge WAF call answers 404. Reads need an organisation member, writes an organisation admin.
+  Creating the resource adopts a policy the project already has when it matches the configuration, and is refused when it differs: import it first. A policy removed outside Terraform plans it again.
+  ~> Destroy can end the protection of the project's zones. It removes the project's policy, and every zone that followed it then follows the zone above it. Where that zone is off, inspection stops; where it is monitor, a project that blocked no longer does. To keep the zones protected, give them or the zone above them a policy first. The plan warns.
+  The provider needs no project_id for this resource. The edge WAF ships behind the organisation's edge_waf flag: while it is off, every edge WAF call answers 404. Reads need an organisation member, writes an organisation admin.
 ---
 
 # ankra_project_waf (Resource)
 
 A project's edge WAF policy, which every hosted zone of the project without a policy of its own (`ankra_organisation_dns_zone_waf`) follows. A project without one lets its zones follow the zones above them.
 
-Creating the resource adopts a policy the project already has when it matches the configuration, and is refused when it differs: import it first. Destroy removes the project's policy, so its zones follow the zones above them again; it does not turn inspection off. A policy removed outside Terraform plans it again. The provider needs no `project_id` for this resource. The edge WAF ships behind the organisation's `edge_waf` flag: while it is off, every edge WAF call answers 404. Reads need an organisation member, writes an organisation admin.
+Creating the resource adopts a policy the project already has when it matches the configuration, and is refused when it differs: import it first. A policy removed outside Terraform plans it again.
+
+~> **Destroy can end the protection of the project's zones.** It removes the project's policy, and every zone that followed it then follows the zone above it. Where that zone is `off`, inspection stops; where it is `monitor`, a project that blocked no longer does. To keep the zones protected, give them or the zone above them a policy first. The plan warns.
+
+The provider needs no `project_id` for this resource. The edge WAF ships behind the organisation's `edge_waf` flag: while it is off, every edge WAF call answers 404. Reads need an organisation member, writes an organisation admin.
 
 ## Example Usage
 
