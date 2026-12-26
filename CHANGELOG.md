@@ -3,7 +3,7 @@
 FEATURES:
 
 * **New Resource:** `ankra_stack_profile_placement` - which clusters a stack profile belongs on, by label. Setting it deploys nothing, and destroying it leaves deployed stacks where they are. Creating it over a different stored rule is refused, so import it first.
-* **New Resource:** `ankra_disaster_recovery_pair` - links a stack to a warm standby on a second cluster. Syncing and failing over stay with a person. Destroying it leaves the standby stack, its data and the DNS record as they are.
+* **New Resource:** `ankra_disaster_recovery_pair` - links a stack to a warm standby on a second cluster. Syncing and failing over stay with a person. Destroying it leaves the standby stack, its data and the DNS record as they are. A change that would replace the pair is refused unless `allow_replacement = true`, and always after a failover, because the new pair counts as never synced and leaves the stack without a failover.
 * **New Data Source:** `ankra_disaster_recovery_pair` - a pair and its readiness.
 * **New Data Source:** `ankra_hub_catalogue` - the public catalogue of Ankra Hub.
 

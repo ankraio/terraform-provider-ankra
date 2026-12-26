@@ -5,7 +5,8 @@ subcategory: ""
 description: |-
   Links a stack on a primary cluster to a warm standby of it on a second cluster. Creating the pair moves no data: the standby is empty until ankra backup dr sync <pair_id> seeds it from the latest restore point, and until then a failover is refused. Syncing and failing over are actions a person takes, with the CLI or in Ankra, so Terraform does neither. Read the pair's readiness with the ankra_disaster_recovery_pair data source.
   What destroy does to the standby: nothing. Destroying or replacing the resource retires the pair and stops the platform acting on it. The standby stack keeps running on the standby cluster with the data it holds, and costs what it costs; delete that stack yourself when you no longer need it. The DNS record keeps pointing where it points: after a failover that is the standby. Nothing on the primary cluster changes.
-  The platform cannot change a pair, so every change replaces it. The standby stack stays through a replacement, and the new pair counts as never synced.
+  ~> The platform cannot change a pair, so every change needs a replacement, and a replacement costs you your failover. The new pair counts as never synced, so the platform refuses a failover. It also refuses to sync the new pair while the standby cluster still holds the stack. To be ready again you delete the standby stack, sync the new pair and wait for the data. So a plan that replaces the pair, even to edit health_check_url, is refused unless allow_replacement = true.
+  After a failover the plan refuses every replacement, whatever allow_replacement says: a new pair would name the wrong side as active while the standby serves. Terraform cannot recognise terraform apply -replace or a tainted pair, so do not use those.
   It needs backups.manage, and a pair with a dns_record_id needs organisation.manage. Disaster recovery is switched on per organisation; while it is off for yours, the platform refuses this resource.
 ---
 
@@ -15,7 +16,9 @@ Links a stack on a primary cluster to a warm standby of it on a second cluster. 
 
 **What destroy does to the standby: nothing.** Destroying or replacing the resource retires the pair and stops the platform acting on it. The standby stack keeps running on the standby cluster with the data it holds, and costs what it costs; delete that stack yourself when you no longer need it. The DNS record keeps pointing where it points: after a failover that is the standby. Nothing on the primary cluster changes.
 
-The platform cannot change a pair, so every change replaces it. The standby stack stays through a replacement, and the new pair counts as never synced.
+~> **The platform cannot change a pair, so every change needs a replacement, and a replacement costs you your failover.** The new pair counts as never synced, so the platform refuses a failover. It also refuses to sync the new pair while the standby cluster still holds the stack. To be ready again you delete the standby stack, sync the new pair and wait for the data. So a plan that replaces the pair, even to edit `health_check_url`, is refused unless `allow_replacement = true`.
+
+After a failover the plan refuses every replacement, whatever `allow_replacement` says: a new pair would name the wrong side as active while the standby serves. Terraform cannot recognise `terraform apply -replace` or a tainted pair, so do not use those.
 
 It needs `backups.manage`, and a pair with a `dns_record_id` needs `organisation.manage`. Disaster recovery is switched on per organisation; while it is off for yours, the platform refuses this resource.
 
@@ -46,16 +49,17 @@ output "disaster_recovery_pair_id" {
 
 ### Required
 
-- `primary_cluster_id` (String) Cluster the stack runs on. Changing it replaces the pair.
-- `stack_name` (String) Name of the stack on the primary cluster. A stack has at most one pair. Changing it replaces the pair.
-- `standby_cluster_id` (String) Cluster that holds the standby. Changing it replaces the pair.
+- `primary_cluster_id` (String) Cluster the stack runs on. A lower-case UUID. Changing it needs a replacement.
+- `stack_name` (String) Name of the stack on the primary cluster. A stack has at most one pair. Changing it needs a replacement.
+- `standby_cluster_id` (String) Cluster that holds the standby. A lower-case UUID. Changing it needs a replacement.
 
 ### Optional
 
-- `dns_record_id` (String) Record of the organisation's DNS zone that a failover points at the standby (`ankra_organisation_dns_record`). Needs `standby_dns_target`. Unset moves no record. Changing it replaces the pair.
-- `health_check_failure_threshold` (Number) How many failed health checks in a row count as down, 1 to 60. Defaults to 3. Changing it replaces the pair.
-- `health_check_url` (String) An `https` address that answers while the primary is well. Changing it replaces the pair.
-- `standby_dns_target` (String) What the record points at after a failover. Needs `dns_record_id`. Changing it replaces the pair.
+- `allow_replacement` (Boolean) Set to `true` to let a change replace the pair, which leaves the stack without a failover until the standby stack is deleted and the new pair is synced. It never allows a replacement after a failover. Remove it once the replacement is done.
+- `dns_record_id` (String) Record of the organisation's DNS zone that a failover points at the standby (`ankra_organisation_dns_record`). Needs `standby_dns_target`. Unset moves no record. Changing it needs a replacement.
+- `health_check_failure_threshold` (Number) How many failed health checks in a row count as down, 1 to 60. Defaults to 3. Changing it needs a replacement.
+- `health_check_url` (String) An `https` address that answers while the primary is well. Changing it needs a replacement.
+- `standby_dns_target` (String) What the record points at after a failover. Needs `dns_record_id`. Changing it needs a replacement.
 
 ### Read-Only
 

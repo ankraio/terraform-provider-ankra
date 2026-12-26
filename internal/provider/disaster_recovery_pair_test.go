@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -109,6 +110,7 @@ func TestAccDisasterRecoveryPair_lifecycle(t *testing.T) {
   standby_dns_target = "standby.example.com"
   health_check_url = "https://shop.example.com/healthz"
   health_check_failure_threshold = 5`)
+	allowed := strings.Replace(second, "stack_name ", "allow_replacement = true\n  stack_name ", 1)
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
@@ -133,10 +135,13 @@ data "ankra_disaster_recovery_pair" "by_id" {
 				resource.TestCheckResourceAttr("data.ankra_disaster_recovery_pair.by_id", "is_failover_ready", "false"),
 				resource.TestCheckResourceAttr("data.ankra_disaster_recovery_pair.by_id", "failover_blockers.#", "1"),
 			)},
-			{Config: second, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			{Config: second, ExpectError: regexp.MustCompile(`(?s)replaces the disaster recovery pair.*never\s+synced.*A\s+sync\s+is\s+refused`)},
+			{Config: allowed, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectResourceAction(address, plancheck.ResourceActionDestroyBeforeCreate)}},
 				Check: resource.TestCheckResourceAttr(address, "primary_dns_target", "primary.example.com")},
-			{ResourceName: address, ImportState: true, ImportStateVerify: true, ImportStateId: recoveryPairID},
+			{ResourceName: address, ImportState: true, ImportStateVerify: true, ImportStateId: recoveryPairID, ImportStateVerifyIgnore: []string{"allow_replacement"}},
+			{Config: second, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)}}},
 			{PreConfig: func() { fake.pair["active_side"] = "standby" }, Config: second,
 				Check: resource.TestCheckResourceAttr(address, "active_side", "standby")},
 			{Config: second, PlanOnly: true},
@@ -169,5 +174,47 @@ func TestAccDisasterRecoveryPair_refusals(t *testing.T) {
 	})
 	if fake.creates != 0 || fake.deletes != 0 {
 		t.Fatalf("a refused configuration changed the platform: %d creates, %d deletes", fake.creates, fake.deletes)
+	}
+}
+
+func TestAccDisasterRecoveryPair_failedOver(t *testing.T) {
+	fake := newDisasterRecoveryFake(t)
+	first := fake.config(`standby_cluster_id = "` + recoveryStandbyCluster + `"
+  allow_replacement = true`)
+	changed := fake.config(`standby_cluster_id = "` + recoveryStandbyCluster + `"
+  allow_replacement = true
+  health_check_url = "https://shop.example.com/healthz"`)
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		// The failover happens after the state was written, and -refresh=false
+		// keeps it out of the state: only a fresh read can see it.
+		AdditionalCLIOptions: &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: true}},
+		Steps: []resource.TestStep{
+			{Config: first},
+			{PreConfig: func() { fake.pair["active_side"] = "standby" }, Config: changed, ExpectError: regexp.MustCompile("cannot be replaced")},
+			{Config: first, Destroy: true},
+		},
+	})
+	if fake.creates != 1 || fake.deletes != 1 {
+		t.Fatalf("the pair was replaced after a failover: %d creates, %d deletes", fake.creates, fake.deletes)
+	}
+}
+
+func TestAccDisasterRecoveryPair_upperCaseIDs(t *testing.T) {
+	fake := newDisasterRecoveryFake(t)
+	upper := "0B6F1D2E-2222-4222-8333-944445555666"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: fake.config(`standby_cluster_id = "` + upper + `"`), ExpectError: regexp.MustCompile("Invalid standby_cluster_id")},
+			{Config: fake.config(`standby_cluster_id = "` + recoveryStandbyCluster + `"
+  standby_dns_target = "standby.example.com"
+  dns_record_id = "` + upper + `"`), ExpectError: regexp.MustCompile("Invalid dns_record_id")},
+			{Config: strings.Replace(fake.config(`standby_cluster_id = "`+recoveryStandbyCluster+`"`), recoveryPrimaryCluster, upper, 1),
+				ExpectError: regexp.MustCompile("Invalid primary_cluster_id")},
+		},
+	})
+	if fake.creates != 0 {
+		t.Fatalf("a refused configuration created %d pairs", fake.creates)
 	}
 }
