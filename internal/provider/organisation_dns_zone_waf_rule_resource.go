@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -51,8 +52,15 @@ type organisationDNSZoneWAFRuleResource struct {
 }
 
 type organisationDNSZoneWAFRuleModel struct {
-	ID          types.String `tfsdk:"id"`
-	Zone        types.String `tfsdk:"zone"`
+	ID     types.String `tfsdk:"id"`
+	Zone   types.String `tfsdk:"zone"`
+	ZoneID types.String `tfsdk:"zone_id"`
+	organisationWAFRuleSettingsModel
+}
+
+// organisationWAFRuleSettingsModel is what a rule matches and does, the same
+// for a rule set at a zone and one set at a project.
+type organisationWAFRuleSettingsModel struct {
 	Action      types.String `tfsdk:"action"`
 	Hostname    types.String `tfsdk:"hostname"`
 	Description types.String `tfsdk:"description"`
@@ -61,7 +69,6 @@ type organisationDNSZoneWAFRuleModel struct {
 	Sources     types.Set    `tfsdk:"sources"`
 	RuleIDs     types.Set    `tfsdk:"rule_ids"`
 	Enabled     types.Bool   `tfsdk:"enabled"`
-	ZoneID      types.String `tfsdk:"zone_id"`
 }
 
 // NewOrganisationDNSZoneWAFRuleResource returns the
@@ -76,6 +83,21 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) Metadata(_ context.Conte
 }
 
 func (ruleResource *organisationDNSZoneWAFRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
+	attributes := organisationWAFRuleSettingsAttributes("Apply the rule to this one hostname, the zone name or a name below it, in lower case without a trailing dot. " +
+		"Unset applies it to every hostname at or below the zone.")
+	maps.Copy(attributes, map[string]schema.Attribute{
+		"id": schema.StringAttribute{
+			MarkdownDescription: "Identifier of the rule.",
+			Computed:            true,
+			PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+		},
+		"zone": organisationWAFZoneAttribute(),
+		"zone_id": schema.StringAttribute{
+			MarkdownDescription: "Identifier of the zone in Ankra Cloud.",
+			Computed:            true,
+			PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+		},
+	})
 	response.Schema = schema.Schema{
 		MarkdownDescription: "An edge WAF rule or exception set at a hosted zone (`ankra org waf rules add`), which tunes the WAF without turning it off. " +
 			"`block` answers 403 in every mode; `allow` forwards a request without inspection; `skip_rules` leaves OWASP Core Rule Set rules out " +
@@ -83,66 +105,60 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) Schema(_ context.Context
 			"that meet every condition it sets, so `block` and `allow` need `path_prefix`, `methods` or `sources`: a whole zone or hostname is " +
 			"changed with `ankra_organisation_dns_zone_waf` or `ankra_organisation_dns_zone_waf_hostname`. A rule set at the organisation zone " +
 			"reaches every cluster zone.\n\nEvery attribute but `zone` changes in place. Destroy deletes the rule. " + organisationWAFFlagNote,
-		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{
-				MarkdownDescription: "Identifier of the rule.",
-				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-			},
-			"zone": organisationWAFZoneAttribute(),
-			"action": schema.StringAttribute{
-				MarkdownDescription: "`block`, `allow` or `skip_rules`.",
-				Required:            true,
-				Validators:          []validator.String{organisationStringOneOf{values: organisationWAFActions}},
-			},
-			"hostname": schema.StringAttribute{
-				MarkdownDescription: "Apply the rule to this one hostname, the zone name or a name below it, in lower case without a trailing dot. " +
-					"Unset applies it to every hostname at or below the zone.",
-				Optional:   true,
-				Validators: []validator.String{alertDNSLowerCaseValidator{}},
-			},
-			"description": schema.StringAttribute{
-				MarkdownDescription: "What the rule is for, 1 to 200 characters.",
-				Optional:            true,
-				Validators:          []validator.String{costStringLengthValidator{minimum: 1, maximum: 200}, alertDNSTrimmedValidator{}},
-			},
-			"path_prefix": schema.StringAttribute{
-				MarkdownDescription: "Match this path and everything below it, such as `/sparql`, at a segment boundary of the cleaned request path. " +
-					"At most 512 bytes.",
-				Optional:   true,
-				Validators: []validator.String{organisationWAFPathPrefixValidator{}},
-			},
-			"methods": schema.SetAttribute{
-				MarkdownDescription: "Match these request methods: `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST` or `PUT`. Unset matches every method.",
-				ElementType:         types.StringType,
-				Optional:            true,
-				Validators:          []validator.Set{organisationWAFMethodsValidator{}},
-			},
-			"sources": schema.SetAttribute{
-				MarkdownDescription: "Match clients in these address prefixes, in CIDR notation written as the network address, such as " +
-					"`192.0.2.0/24` or `2001:db8::/32`; at most 32. Unset matches every client.",
-				ElementType: types.StringType,
-				Optional:    true,
-				Validators:  []validator.Set{organisationWAFSourcesValidator{}},
-			},
-			"rule_ids": schema.SetAttribute{
-				MarkdownDescription: "For `skip_rules` only, and required there: the OWASP Core Rule Set rule ids to leave out, 911000 to 944999; " +
-					"at most 64. The WAF events of a zone (`ankra org waf events`) show which rules a request tripped.",
-				ElementType: types.Int64Type,
-				Optional:    true,
-				Validators:  []validator.Set{organisationWAFRuleIDsValidator{}},
-			},
-			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Whether the rule applies; `false` stores it without applying it. Defaults to `true`.",
-				Optional:            true,
-				Computed:            true,
-				Default:             booldefault.StaticBool(true),
-			},
-			"zone_id": schema.StringAttribute{
-				MarkdownDescription: "Identifier of the zone in Ankra Cloud.",
-				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-			},
+		Attributes: attributes,
+	}
+}
+
+// organisationWAFRuleSettingsAttributes are the attributes of a rule's
+// settings; hostnameDescription says which hostnames the rule can name.
+func organisationWAFRuleSettingsAttributes(hostnameDescription string) map[string]schema.Attribute {
+	return map[string]schema.Attribute{
+		"action": schema.StringAttribute{
+			MarkdownDescription: "`block`, `allow` or `skip_rules`.",
+			Required:            true,
+			Validators:          []validator.String{organisationStringOneOf{values: organisationWAFActions}},
+		},
+		"hostname": schema.StringAttribute{
+			MarkdownDescription: hostnameDescription,
+			Optional:            true,
+			Validators:          []validator.String{alertDNSLowerCaseValidator{}},
+		},
+		"description": schema.StringAttribute{
+			MarkdownDescription: "What the rule is for, 1 to 200 characters.",
+			Optional:            true,
+			Validators:          []validator.String{costStringLengthValidator{minimum: 1, maximum: 200}, alertDNSTrimmedValidator{}},
+		},
+		"path_prefix": schema.StringAttribute{
+			MarkdownDescription: "Match this path and everything below it, such as `/sparql`, at a segment boundary of the cleaned request path. " +
+				"At most 512 bytes.",
+			Optional:   true,
+			Validators: []validator.String{organisationWAFPathPrefixValidator{}},
+		},
+		"methods": schema.SetAttribute{
+			MarkdownDescription: "Match these request methods: `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST` or `PUT`. Unset matches every method.",
+			ElementType:         types.StringType,
+			Optional:            true,
+			Validators:          []validator.Set{organisationWAFMethodsValidator{}},
+		},
+		"sources": schema.SetAttribute{
+			MarkdownDescription: "Match clients in these address prefixes, in CIDR notation written as the network address, such as " +
+				"`192.0.2.0/24` or `2001:db8::/32`; at most 32. Unset matches every client.",
+			ElementType: types.StringType,
+			Optional:    true,
+			Validators:  []validator.Set{organisationWAFSourcesValidator{}},
+		},
+		"rule_ids": schema.SetAttribute{
+			MarkdownDescription: "For `skip_rules` only, and required there: the OWASP Core Rule Set rule ids to leave out, 911000 to 944999; " +
+				"at most 64. The WAF events of a zone (`ankra org waf events`) show which rules a request tripped.",
+			ElementType: types.Int64Type,
+			Optional:    true,
+			Validators:  []validator.Set{organisationWAFRuleIDsValidator{}},
+		},
+		"enabled": schema.BoolAttribute{
+			MarkdownDescription: "Whether the rule applies; `false` stores it without applying it. Defaults to `true`.",
+			Optional:            true,
+			Computed:            true,
+			Default:             booldefault.StaticBool(true),
 		},
 	}
 }
@@ -154,26 +170,34 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) ValidateConfig(ctx conte
 		return
 	}
 	organisationWAFValidateHostname(config.Hostname, config.Zone, &response.Diagnostics)
+	organisationWAFValidateRuleSettings(config.organisationWAFRuleSettingsModel, "To change a whole zone or hostname, use "+
+		"ankra_organisation_dns_zone_waf or ankra_organisation_dns_zone_waf_hostname.", &response.Diagnostics)
+}
+
+// organisationWAFValidateRuleSettings refuses the combinations the platform
+// refuses: skip_rules without rule_ids, rule_ids on another action, and a
+// block or allow without a condition. unconditionalAlternative says what to
+// use instead of the last.
+func organisationWAFValidateRuleSettings(config organisationWAFRuleSettingsModel, unconditionalAlternative string, diagnostics *diag.Diagnostics) {
 	if config.Action.IsUnknown() || config.Action.IsNull() {
 		return
 	}
 	action := config.Action.ValueString()
 	if action == organisationWAFActionSkipRules {
 		if config.RuleIDs.IsNull() {
-			response.Diagnostics.AddAttributeError(path.Root("rule_ids"), "skip_rules needs rule_ids",
+			diagnostics.AddAttributeError(path.Root("rule_ids"), "skip_rules needs rule_ids",
 				"A skip_rules rule leaves Core Rule Set rules out of inspection, so it needs at least one rule id. "+
 					"`ankra org waf events` shows which rules a request tripped.")
 		}
 		return
 	}
 	if !config.RuleIDs.IsNull() {
-		response.Diagnostics.AddAttributeError(path.Root("rule_ids"), "rule_ids needs action skip_rules",
+		diagnostics.AddAttributeError(path.Root("rule_ids"), "rule_ids needs action skip_rules",
 			fmt.Sprintf("A %s rule does not skip Core Rule Set rules, so it cannot name rule_ids.", action))
 	}
 	if config.PathPrefix.IsNull() && config.Methods.IsNull() && config.Sources.IsNull() {
-		response.Diagnostics.AddAttributeError(path.Root("action"), "Unconditional "+action+" refused",
-			fmt.Sprintf("A %s rule needs path_prefix, methods or sources. To change a whole zone or hostname, use "+
-				"ankra_organisation_dns_zone_waf or ankra_organisation_dns_zone_waf_hostname.", action))
+		diagnostics.AddAttributeError(path.Root("action"), "Unconditional "+action+" refused",
+			fmt.Sprintf("A %s rule needs path_prefix, methods or sources. %s", action, unconditionalAlternative))
 	}
 }
 
@@ -187,7 +211,7 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) Create(ctx context.Conte
 	if response.Diagnostics.HasError() {
 		return
 	}
-	body := organisationWAFRuleWriteFromPlan(ctx, &plan, &response.Diagnostics)
+	body := organisationWAFRuleWriteFromPlan(ctx, &plan.organisationWAFRuleSettingsModel, &response.Diagnostics)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -234,7 +258,7 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) Update(ctx context.Conte
 	if response.Diagnostics.HasError() {
 		return
 	}
-	body := organisationWAFRuleWriteFromPlan(ctx, &plan, &response.Diagnostics)
+	body := organisationWAFRuleWriteFromPlan(ctx, &plan.organisationWAFRuleSettingsModel, &response.Diagnostics)
 	if response.Diagnostics.HasError() {
 		return
 	}
@@ -280,7 +304,7 @@ func (ruleResource *organisationDNSZoneWAFRuleResource) ImportState(ctx context.
 
 // organisationWAFRuleWriteFromPlan maps the plan to the create or replace
 // body. Every member is sent, because a replace resets the ones left out.
-func organisationWAFRuleWriteFromPlan(ctx context.Context, plan *organisationDNSZoneWAFRuleModel, diagnostics *diag.Diagnostics) client.OrganisationDNSZoneWAFRuleWrite {
+func organisationWAFRuleWriteFromPlan(ctx context.Context, plan *organisationWAFRuleSettingsModel, diagnostics *diag.Diagnostics) client.OrganisationDNSZoneWAFRuleWrite {
 	enabled := plan.Enabled.ValueBool()
 	body := client.OrganisationDNSZoneWAFRuleWrite{
 		Action:      plan.Action.ValueString(),
@@ -300,10 +324,16 @@ func organisationWAFRuleWriteFromPlan(ctx context.Context, plan *organisationDNS
 	return body
 }
 
-// organisationWAFRuleApply copies the platform's rule onto a model. A list
-// the platform answers empty stays null while the model holds null.
+// organisationWAFRuleApply copies the platform's rule onto a zone rule's model.
 func organisationWAFRuleApply(rule *client.OrganisationDNSZoneWAFRule, model *organisationDNSZoneWAFRuleModel) {
 	model.ID = types.StringValue(rule.ID)
+	model.ZoneID = types.StringValue(rule.ZoneID)
+	organisationWAFRuleSettingsApply(rule, &model.organisationWAFRuleSettingsModel)
+}
+
+// organisationWAFRuleSettingsApply copies a rule's settings onto a model. A
+// list the platform answers empty stays null while the model holds null.
+func organisationWAFRuleSettingsApply(rule *client.OrganisationDNSZoneWAFRule, model *organisationWAFRuleSettingsModel) {
 	model.Action = types.StringValue(rule.Action)
 	model.Hostname = types.StringPointerValue(rule.Hostname)
 	if rule.Hostname != nil && *rule.Hostname == "" {
@@ -318,7 +348,6 @@ func organisationWAFRuleApply(rule *client.OrganisationDNSZoneWAFRule, model *or
 	model.Sources = organisationOptionalSet(model.Sources, rule.Sources)
 	model.RuleIDs = organisationOptionalInt64Set(model.RuleIDs, rule.RuleIDs)
 	model.Enabled = types.BoolValue(rule.Enabled)
-	model.ZoneID = types.StringValue(rule.ZoneID)
 }
 
 // organisationOptionalInt64Set is organisationOptionalSet for a set of

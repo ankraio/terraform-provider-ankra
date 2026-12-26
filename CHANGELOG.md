@@ -11,6 +11,10 @@ FEATURES:
 * Creating one of these settings over a stored one that differs from the configuration is refused, so import it first.
 * **New Resource:** `ankra_application_env_value` - one plain environment variable of an application: the default every environment shares, or one environment's own value (`environment_id`). The value is stored in state in plain text, so a credential belongs in `ankra_application_env_secret`. Destroying an environment's own value makes the shared default apply there again.
 * Creating it over a stored value that differs from the configuration is refused, so import it first.
+* **New Resources:** `ankra_project_waf` (a project's edge WAF policy, which every hosted zone of the project without a policy of its own follows; destroy makes them follow the zone above again, which can end inspection or blocking, so the plan warns) and `ankra_project_waf_rule` (a block, allow or skip rule for every hosted zone of a project). A create adopts a matching policy and refuses to replace a different one. Need the edge WAF on for the organisation.
+* **New Resource:** `ankra_cluster_group` - a set of clusters roles are assigned over, listed with `cluster_ids` or selected with `selector`, both changed in place. The platform cannot change its name, slug or description, so those replace it. Destroying or replacing a group retires the role assignments made over it, and the plan warns when it would. Import by slug or ID.
+* **New Data Source:** `ankra_cluster_groups` - the organisation's cluster groups.
+* **New Data Source:** `ankra_dns_domains` - every DNS zone the organisation reaches, across all its providers, optionally of one provider or one cluster. A provider that cannot be read is listed in `errors` and raised as a warning.
 
 ENHANCEMENTS:
 

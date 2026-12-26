@@ -10,7 +10,7 @@ import (
 
 // alertAndDNSResources are alert definitions, stop settings, service alerts, destinations, routes and ingest
 // credentials, organisation DNS, the access gateway policies of Ankra Cloud DNS
-// zones, and the edge WAF of hosted zones.
+// zones, and the edge WAF of hosted zones and projects.
 func alertAndDNSResources() []func() resource.Resource {
 	return []func() resource.Resource{
 		NewAlertDestinationResource,
@@ -29,6 +29,8 @@ func alertAndDNSResources() []func() resource.Resource {
 		NewOrganisationDNSZoneWAFResource,
 		NewOrganisationDNSZoneWAFHostnameResource,
 		NewOrganisationDNSZoneWAFRuleResource,
+		NewProjectWAFResource,
+		NewProjectWAFRuleResource,
 	}
 }
 
@@ -49,5 +51,6 @@ func alertAndDNSDataSources() []func() datasource.DataSource {
 		NewAlertIngestCredentialsDataSource,
 		NewCloudDNSZonesDataSource,
 		NewOrganisationDNSZoneWAFDataSource,
+		NewDNSDomainsDataSource,
 	}
 }
