@@ -2,6 +2,8 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
 * **New Resource:** `ankra_cluster_k8s_upgrade_policy` - the weekly window Ankra may upgrade a provisioned cluster's Kubernetes in, and whether it installs patch releases on its own. Only configured settings are written; destroy returns those to the platform's default. Upgrade policies are switched on per organisation.
 * **New Resource:** `ankra_cluster_agent_tolerations` - the taints the cluster's Ankra agent tolerates, the whole list. Every change restarts the agent; destroy clears the list.
 * **New Resources:** `ankra_cluster_description` (a cluster's description; destroy clears it), `ankra_cluster_archive` (archived while the resource exists; destroy unarchives) and `ankra_cluster_ai_insights_settings` (whether Ankra's AI looks for problems on its own, and a pause; destroy leaves both as they are).
