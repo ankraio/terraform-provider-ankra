@@ -84,7 +84,8 @@ func (rulesResource *pagesRulesResource) Schema(_ context.Context, _ resource.Sc
 			"domains or networks.\n\n" +
 			"A stricter rule closes nothing that is already open. After an apply, a warning names the sites and guests that break the rules, and the " +
 			"sites nobody can open any more. `ankra pages rules set <rule> <value> --dry-run` shows that before a change.\n\n" +
-			"Rules are saved one at a time. If one is refused, the ones before it stay saved, and the error names them.\n\n" +
+			"Rules are saved one at a time. If one is refused, the ones before it stay in force and in state, and the error names them. When that happens " +
+			"while the resource is created, Terraform marks it as tainted: correct the rule, run `terraform untaint <address>` and apply again.\n\n" +
 			"Creating the resource over rules in force that differ from the configuration is refused, so import them first. **Destroying it changes " +
 			"nothing**: the rules stay in force, because putting the defaults back could open sites the rules keep closed.\n\n" +
 			"Changing rules needs `organisation.manage` for the whole organisation, and site sharing switched on for it.",
@@ -167,21 +168,22 @@ func pagesRulesChanges(stored, wanted []pagesRule) storedSettingChanges {
 }
 
 // save writes the rules one at a time, each against the version the one
-// before it made.
+// before it made. It answers the rules as the last save left them, nil when
+// none was saved, and whether every rule was.
 func (rulesResource *pagesRulesResource) save(ctx context.Context, apiClient *client.Client, version int64, rules []pagesRule,
-	diagnostics *diag.Diagnostics) *client.PagesRulesAnswer {
+	diagnostics *diag.Diagnostics) (*client.PagesRulesAnswer, bool) {
 	var answer *client.PagesRulesAnswer
 	saved := []string{}
 	for _, rule := range rules {
 		changed, setError := apiClient.SetPagesRule(ctx, rule.key, rule.value, version)
 		if setError != nil {
 			diagnostics.AddError("Unable to change the Pages rule "+rule.key, alreadyWritten(pagesErrorText(setError), saved))
-			return nil
+			return answer, false
 		}
 		answer, version = changed, changed.Version
 		saved = append(saved, rule.key)
 	}
-	return answer
+	return answer, true
 }
 
 func (rulesResource *pagesRulesResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
@@ -214,8 +216,13 @@ func (rulesResource *pagesRulesResource) Create(ctx context.Context, request res
 				configured = append(configured, rule)
 			}
 		}
-		if answer = rulesResource.save(ctx, apiClient, answer.Version, configured, &response.Diagnostics); answer == nil {
+		var isSaved bool
+		if answer, isSaved = rulesResource.save(ctx, apiClient, answer.Version, configured, &response.Diagnostics); answer == nil {
 			return
+		}
+		if !isSaved {
+			response.Diagnostics.AddWarning("The Pages rules are in force and in state",
+				"Terraform marks the resource as tainted because not every rule was saved. Correct the rule, run terraform untaint <address> and apply again.")
 		}
 		pagesRulesWarn(answer, &response.Diagnostics)
 	}
@@ -282,8 +289,12 @@ func (rulesResource *pagesRulesResource) Update(ctx context.Context, request res
 		return
 	}
 	if len(changed) > 0 {
-		if answer = rulesResource.save(ctx, apiClient, answer.Version, changed, &response.Diagnostics); answer == nil {
+		var isSaved bool
+		if answer, isSaved = rulesResource.save(ctx, apiClient, answer.Version, changed, &response.Diagnostics); answer == nil {
 			return
+		}
+		if !isSaved {
+			pagesRulesApply(&plan, answer.Rules)
 		}
 		pagesRulesWarn(answer, &response.Diagnostics)
 	}

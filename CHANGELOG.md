@@ -5,7 +5,7 @@ FEATURES:
 * **New Resource:** `ankra_pages_custom_domain` - a hostname of your own for an Ankra Pages site, with the DNS records to publish for it. Custom domains are not available for Ankra Pages yet, so the platform refuses to add one until Ankra switches them on.
 * **New Resource:** `ankra_pages_primary_domain` - the custom domain visitors of a site's other addresses are sent to.
 * **New Resource:** `ankra_pages_site_grant` - shares a site with a member, role, project, group, guest or email domain. Sharing outside the organisation is refused unless `allow_outside_organisation = true`, and always ends. No email is sent unless `send_email = true`.
-* **New Resource:** `ankra_pages_site_networks` - the networks a site opens from. Destroy clears them.
+* **New Resource:** `ankra_pages_site_networks` - the networks a site opens from. Destroy clears them, or a change of site does, and the plan warns that the site then opens from more networks.
 * **New Resource:** `ankra_pages_site_headers` - whether search engines may list a site and other sites may frame it.
 * **New Resource:** `ankra_pages_rules` - the organisation's rules for all of its Pages sites. Destroy leaves them in force.
 * **New Resource:** `ankra_domain_landing_page` and `ankra_domain_landing_page_logo` - what domains bought through Ankra show until they point somewhere.

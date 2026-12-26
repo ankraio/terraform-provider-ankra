@@ -4,7 +4,7 @@ page_title: "ankra_pages_site_networks Resource - ankra"
 subcategory: ""
 description: |-
   The networks one Ankra Pages site opens from. They say where from, never who, and only narrow: a visitor must also be in the networks the organisation's rules name (ankra_pages_rules).
-  Destroying the resource clears the list, so the site then opens from anywhere the organisation's rules allow. Creating it over a different stored list is refused, so import it first.
+  Destroying the resource clears the list, so the site then opens from anywhere the organisation's rules allow. Changing site_name does the same to the site it leaves. The plan warns about both. Creating it over a different stored list is refused, so import it first.
   It needs applications.deploy, and site sharing switched on for the organisation. Removing a list works either way.
 ---
 
@@ -12,7 +12,7 @@ description: |-
 
 The networks one Ankra Pages site opens from. They say where from, never who, and only narrow: a visitor must also be in the networks the organisation's rules name (`ankra_pages_rules`).
 
-**Destroying the resource clears the list**, so the site then opens from anywhere the organisation's rules allow. Creating it over a different stored list is refused, so import it first.
+**Destroying the resource clears the list**, so the site then opens from anywhere the organisation's rules allow. Changing `site_name` does the same to the site it leaves. The plan warns about both. Creating it over a different stored list is refused, so import it first.
 
 It needs `applications.deploy`, and site sharing switched on for the organisation. Removing a list works either way.
 

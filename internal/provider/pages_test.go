@@ -427,6 +427,63 @@ func TestAccPagesSiteGrant_existing(t *testing.T) {
 }`, ExpectError: regexp.MustCompile("import it")})
 }
 
+func TestAccPagesSiteNetworks_warnsWhenCleared(t *testing.T) {
+	fake := newPagesFake(t)
+	warnings := &addonFixWarnings{}
+	config := func(siteName string) string {
+		return fake.providerBlock() + `resource "ankra_pages_site_networks" "test" {
+  site_name        = "` + siteName + `"
+  allowed_networks = ["203.0.113.0/24"]
+}`
+	}
+	const cleared = "Site handbook opens from more networks"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: warnings.factories(),
+		Steps: []resource.TestStep{
+			{Config: config("handbook"), Check: func(_ *terraform.State) error {
+				if warnings.count(cleared) != 0 {
+					return fmt.Errorf("setting the networks warned that they are cleared")
+				}
+				return nil
+			}},
+			{Config: config("launch"), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{PreConfig: func() {
+				if warningError := warnings.expect(cleared); warningError != nil {
+					t.Error("moving the resource: ", warningError)
+				}
+				warnings.reset()
+			}, Config: config("handbook"), Destroy: true},
+		},
+	})
+	if warningError := warnings.expect(cleared); warningError != nil {
+		t.Error("destroying the resource: ", warningError)
+	}
+}
+
+// TestAccPagesRules_partlySaved: the rules saved before a refused one are in
+// state, so the next plan starts from them instead of creating anew.
+func TestAccPagesRules_partlySaved(t *testing.T) {
+	fake := newPagesFake(t)
+	fake.refusedRule = "networks"
+	const address = "ankra_pages_rules.test"
+	config := func(networks string) string {
+		return fake.providerBlock() + `resource "ankra_pages_rules" "test" {
+  public_by = "nobody"
+  networks  = [` + networks + `]
+}`
+	}
+	pagesRun(t, func() error {
+		if len(fake.ruleWrites) != 1 {
+			return fmt.Errorf("wrote %v, want public_by once", fake.ruleWrites)
+		}
+		return nil
+	},
+		resource.TestStep{Config: config(`"2001:db8::/32"`), ExpectError: regexp.MustCompile(`already changed\s+public_by`)},
+		resource.TestStep{Config: config(``), ConfigPlanChecks: pagesExpectAction(address, plancheck.ResourceActionDestroyBeforeCreate),
+			Check: resource.TestCheckResourceAttr(address, "public_by", "nobody")},
+	)
+}
+
 func TestAccPagesRules(t *testing.T) {
 	fake := newPagesFake(t)
 	const address = "ankra_pages_rules.test"

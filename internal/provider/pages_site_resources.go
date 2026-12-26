@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -20,6 +21,7 @@ var (
 	_ resource.Resource                = (*pagesSiteNetworksResource)(nil)
 	_ resource.ResourceWithConfigure   = (*pagesSiteNetworksResource)(nil)
 	_ resource.ResourceWithImportState = (*pagesSiteNetworksResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*pagesSiteNetworksResource)(nil)
 	_ resource.Resource                = (*pagesSiteHeadersResource)(nil)
 	_ resource.ResourceWithConfigure   = (*pagesSiteHeadersResource)(nil)
 	_ resource.ResourceWithImportState = (*pagesSiteHeadersResource)(nil)
@@ -52,7 +54,8 @@ func (networksResource *pagesSiteNetworksResource) Schema(_ context.Context, _ r
 	response.Schema = schema.Schema{
 		MarkdownDescription: "The networks one Ankra Pages site opens from. They say where from, never who, and only narrow: a visitor must also be in " +
 			"the networks the organisation's rules name (`ankra_pages_rules`).\n\n" +
-			"**Destroying the resource clears the list**, so the site then opens from anywhere the organisation's rules allow. Creating it over a " +
+			"**Destroying the resource clears the list**, so the site then opens from anywhere the organisation's rules allow. Changing `site_name` does " +
+			"the same to the site it leaves. The plan warns about both. Creating it over a " +
 			"different stored list is refused, so import it first.\n\n" +
 			"It needs `applications.deploy`, and site sharing switched on for the organisation. Removing a list works either way.",
 		Attributes: map[string]schema.Attribute{
@@ -67,6 +70,23 @@ func (networksResource *pagesSiteNetworksResource) Schema(_ context.Context, _ r
 			},
 		},
 	}
+}
+
+// ModifyPlan warns when a site is about to lose its networks.
+func (networksResource *pagesSiteNetworksResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() {
+		return
+	}
+	var siteName, plannedSiteName types.String
+	response.Diagnostics.Append(request.State.GetAttribute(ctx, path.Root("site_name"), &siteName)...)
+	if !request.Plan.Raw.IsNull() {
+		response.Diagnostics.Append(request.Plan.GetAttribute(ctx, path.Root("site_name"), &plannedSiteName)...)
+	}
+	if response.Diagnostics.HasError() || plannedSiteName.Equal(siteName) {
+		return
+	}
+	response.Diagnostics.AddWarning("Site "+siteName.ValueString()+" opens from more networks after this apply",
+		"Its list of networks is cleared, so it opens from anywhere the organisation's rules allow. Who may open it does not change.")
 }
 
 func (networksResource *pagesSiteNetworksResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {

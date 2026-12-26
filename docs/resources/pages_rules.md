@@ -6,7 +6,7 @@ description: |-
   The rules an organisation holds all of its Ankra Pages sites to. An organisation has one set of rules, so declare the resource once. A rule you leave out stays as it is stored.
   The first rule an organisation saves puts all seven in force, the ones you leave out with Ankra's defaults: public_by and guests_by publishers, unhold_by admins, guest_longest_days 90, default_audience organisation, and no limit on guest domains or networks.
   A stricter rule closes nothing that is already open. After an apply, a warning names the sites and guests that break the rules, and the sites nobody can open any more. ankra pages rules set <rule> <value> --dry-run shows that before a change.
-  Rules are saved one at a time. If one is refused, the ones before it stay saved, and the error names them.
+  Rules are saved one at a time. If one is refused, the ones before it stay in force and in state, and the error names them. When that happens while the resource is created, Terraform marks it as tainted: correct the rule, run terraform untaint <address> and apply again.
   Creating the resource over rules in force that differ from the configuration is refused, so import them first. Destroying it changes nothing: the rules stay in force, because putting the defaults back could open sites the rules keep closed.
   Changing rules needs organisation.manage for the whole organisation, and site sharing switched on for it.
 ---
@@ -19,7 +19,7 @@ The rules an organisation holds all of its Ankra Pages sites to. An organisation
 
 A stricter rule closes nothing that is already open. After an apply, a warning names the sites and guests that break the rules, and the sites nobody can open any more. `ankra pages rules set <rule> <value> --dry-run` shows that before a change.
 
-Rules are saved one at a time. If one is refused, the ones before it stay saved, and the error names them.
+Rules are saved one at a time. If one is refused, the ones before it stay in force and in state, and the error names them. When that happens while the resource is created, Terraform marks it as tainted: correct the rule, run `terraform untaint <address>` and apply again.
 
 Creating the resource over rules in force that differ from the configuration is refused, so import them first. **Destroying it changes nothing**: the rules stay in force, because putting the defaults back could open sites the rules keep closed.
 
