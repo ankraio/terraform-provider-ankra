@@ -238,6 +238,12 @@ resource "ankra_application_overview_layout" "test" {
 }
 `, envValueApplicationID, title)
 	}
+	reformatted := fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_application_overview_layout" "test" {
+  application_id = %q
+  content        = "{ \"title\": \"Shop two\",  \"cards\": [ ], \"schema_version\": 2 }"
+}
+`, envValueApplicationID)
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: func(_ *terraform.State) error {
@@ -258,6 +264,11 @@ resource "ankra_application_overview_layout" "test" {
 				Config:    config("Shop"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
 			},
 			{Config: config("Shop two"), Check: resource.TestCheckResourceAttr(address, "revision_id", "revision-3")},
+			{
+				Config:           reformatted,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check:            resource.TestCheckResourceAttr(address, "revision_id", "revision-3"),
+			},
 			{
 				PreConfig: func() { fake.isTeam = false },
 				Config:    config("Shop two"), Check: resource.TestCheckResourceAttr(address, "number", "4"),

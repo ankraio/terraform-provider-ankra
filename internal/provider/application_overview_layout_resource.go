@@ -21,6 +21,7 @@ var (
 	_ resource.Resource                = (*applicationOverviewLayoutResource)(nil)
 	_ resource.ResourceWithConfigure   = (*applicationOverviewLayoutResource)(nil)
 	_ resource.ResourceWithImportState = (*applicationOverviewLayoutResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*applicationOverviewLayoutResource)(nil)
 )
 
 type applicationOverviewLayoutResource struct {
@@ -75,6 +76,23 @@ func (layoutResource *applicationOverviewLayoutResource) Schema(_ context.Contex
 			},
 		},
 	}
+}
+
+// ModifyPlan keeps the state as it is when the configured layout differs from
+// it in formatting or key order only: the content type compares that way on a
+// refresh, but not on a plan, and an update would save a new version.
+func (layoutResource *applicationOverviewLayoutResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state applicationOverviewLayoutModel
+	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() || plan.Content.IsUnknown() || !plan.ApplicationID.Equal(state.ApplicationID) ||
+		!sameJSON([]byte(plan.Content.ValueString()), []byte(state.Content.ValueString())) {
+		return
+	}
+	response.Plan.Raw = request.State.Raw
 }
 
 func (layoutResource *applicationOverviewLayoutResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
