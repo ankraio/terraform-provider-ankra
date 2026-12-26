@@ -2,6 +2,8 @@
 
 FEATURES:
 
+* **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
+* **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
 * **New Resource:** `ankra_pages_custom_domain` - a hostname of your own for an Ankra Pages site, with the DNS records to publish for it. Custom domains are not available for Ankra Pages yet, so the platform refuses to add one until Ankra switches them on.
 * **New Resource:** `ankra_pages_primary_domain` - the custom domain visitors of a site's other addresses are sent to.
 * **New Resource:** `ankra_pages_site_grant` - shares a site with a member, role, project, group, guest or email domain. Sharing outside the organisation is refused unless `allow_outside_organisation = true`, and always ends. No email is sent unless `send_email = true`.
