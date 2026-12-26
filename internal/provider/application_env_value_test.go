@@ -185,7 +185,9 @@ func (fake *overviewFake) layout() map[string]any {
 		"revision": map[string]any{"id": fmt.Sprintf("revision-%d", number), "number": number, "content": fake.versions[number-1]}}
 }
 
-func (fake *overviewFake) save(content string) { fake.versions, fake.isTeam = append(fake.versions, content), true }
+func (fake *overviewFake) save(content string) {
+	fake.versions, fake.isTeam = append(fake.versions, content), true
+}
 
 func newOverviewFake(t *testing.T) *overviewFake {
 	fake := &overviewFake{routeFake: newRouteFake(t)}
