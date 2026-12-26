@@ -366,3 +366,126 @@ func TestAccOrganisationSSOGroupMappings(t *testing.T) {
 		},
 	})
 }
+
+// TestAccOrganisationSSO_destroyWhileEnabled: Terraform removes the mappings
+// and the domains before the connection, so a destroy that cannot finish must
+// stop before the first of them.
+func TestAccOrganisationSSO_destroyWhileEnabled(t *testing.T) {
+	fake := newSSOFake(t)
+	everything := fake.config(`resource "ankra_organisation_sso_connection" "test" {
+  issuer              = "https://idp.example.com"
+  client_id           = "ankra"
+  client_secret       = "first"
+  deletion_protection = false
+}
+resource "ankra_organisation_sso_domain" "test" {
+  for_each   = toset(["example.com", "example.org"])
+  domain     = each.key
+  depends_on = [ankra_organisation_sso_connection.test]
+}
+resource "ankra_organisation_sso_group_mappings" "test" {
+  roles      = { platform = "admin" }
+  depends_on = [ankra_organisation_sso_connection.test]
+}
+`)
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: everything},
+			{PreConfig: func() {
+				fake.connection["is_enabled"] = true
+				fake.domains[0]["is_verified"], fake.domains[1]["is_verified"] = true, true
+			}, Config: everything, Destroy: true, ExpectError: regexp.MustCompile("still switched on")},
+			{PreConfig: func() {
+				if len(fake.domains) != 2 || len(fake.mappings) != 1 {
+					t.Errorf("the refused destroy left %d domains and %d mappings", len(fake.domains), len(fake.mappings))
+				}
+				fake.connection["is_enabled"] = false
+			}, Config: everything, Destroy: true},
+		},
+	})
+}
+
+func TestAccOrganisationSSO_removalWhileEnabled(t *testing.T) {
+	domain := func(argument string) string {
+		return `resource "ankra_organisation_sso_domain" "test" {
+  domain = "example.com"
+  ` + argument + `
+}
+`
+	}
+	mappings := func(argument string) string {
+		return `resource "ankra_organisation_sso_group_mappings" "test" {
+  roles = { platform = "admin" }
+  ` + argument + `
+}
+`
+	}
+	for name, removal := range map[string]struct {
+		config           func(string) string
+		refusal, warning string
+		left             func(*ssoFake) int
+	}{
+		"domain":   {domain, "Members sign in through", "People on example.com can no longer sign in", func(fake *ssoFake) int { return len(fake.domains) - 1 }},
+		"mappings": {mappings, "Roles follow these group mappings", "Roles no longer follow the groups", func(fake *ssoFake) int { return len(fake.mappings) }},
+	} {
+		t.Run(name, func(subtest *testing.T) {
+			fake := newSSOFake(subtest)
+			fake.connection = newSSOTestConnection()
+			fake.domains = []map[string]any{newSSOTestDomain("example.org", true)}
+			warnings := &addonFixWarnings{}
+			resource.ParallelTest(subtest, resource.TestCase{
+				ProtoV6ProviderFactories: warnings.factories(),
+				Steps: []resource.TestStep{
+					{Config: fake.config(removal.config(""))},
+					{PreConfig: func() {
+						fake.connection["is_enabled"] = true
+						for _, claimed := range fake.domains {
+							claimed["is_verified"] = true
+						}
+					}, Config: fake.config(""), ExpectError: regexp.MustCompile(removal.refusal)},
+					{PreConfig: func() {
+						if warningError := warnings.expect(removal.warning); warningError != nil {
+							subtest.Error(warningError)
+						}
+						if removal.left(fake) != 1 {
+							subtest.Error("the refused destroy removed something")
+						}
+					}, Config: fake.config(removal.config("allow_removal_while_enabled = true"))},
+					{Config: fake.config(""), Check: func(_ *terraform.State) error {
+						if removal.left(fake) != 0 {
+							return fmt.Errorf("the allowed destroy removed nothing")
+						}
+						return nil
+					}},
+				},
+			})
+		})
+	}
+}
+
+func TestAccOrganisationSSOConnection_replacedElsewhere(t *testing.T) {
+	fake := newSSOFake(t)
+	config := fake.config(`resource "ankra_organisation_sso_connection" "test" {
+  issuer              = "https://idp.example.com"
+  client_id           = "ankra"
+  client_secret       = "first"
+  deletion_protection = false
+}
+`)
+	const other = "5f0c0000-0000-4000-8000-0000000000ee"
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: func(_ *terraform.State) error {
+			if fake.connection == nil || fake.connection["id"] != other {
+				return fmt.Errorf("the connection Terraform does not manage was removed")
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: config},
+			{ResourceName: "ankra_organisation_sso_connection.test", ImportState: true, ImportStateId: other, ExpectError: regexp.MustCompile("non-existent")},
+			{PreConfig: func() { fake.connection["id"] = other }, Config: config, ExpectError: regexp.MustCompile("terraform import <address> " + other)},
+		},
+	})
+}

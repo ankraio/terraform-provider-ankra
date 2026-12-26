@@ -49,6 +49,7 @@ var (
 	_ resource.Resource                   = (*organisationSSOGroupMappingsResource)(nil)
 	_ resource.ResourceWithConfigure      = (*organisationSSOGroupMappingsResource)(nil)
 	_ resource.ResourceWithImportState    = (*organisationSSOGroupMappingsResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*organisationSSOGroupMappingsResource)(nil)
 )
 
 type organisationSSOPolicyResource struct {
@@ -353,8 +354,9 @@ type organisationSSOGroupMappingsResource struct {
 }
 
 type organisationSSOGroupMappingsModel struct {
-	ID    types.String `tfsdk:"id"`
-	Roles types.Map    `tfsdk:"roles"`
+	ID           types.String `tfsdk:"id"`
+	Roles        types.Map    `tfsdk:"roles"`
+	AllowRemoval types.Bool   `tfsdk:"allow_removal_while_enabled"`
 }
 
 // NewOrganisationSSOGroupMappingsResource returns the
@@ -375,10 +377,12 @@ func (mappingsResource *organisationSSOGroupMappingsResource) Schema(_ context.C
 			"no mapped group, an admin included, goes back to `jit_default_role`. Owners and break-glass members keep their role. So map the group of " +
 			"your admins before anything else.\n\n" +
 			"Creating the resource over other stored mappings is refused, so import them first. Destroying it removes every mapping; members keep the " +
-			"role they have then, and roles are managed in Ankra again.\n\n" +
+			"role they have then, and roles are managed in Ankra again. While single sign-on is switched on, the plan warns about that and the apply " +
+			"refuses it. Switch single sign-on off first, or set `allow_removal_while_enabled = true`, apply, and then destroy.\n\n" +
 			"It needs the same token as `ankra_organisation_sso_connection`.",
 		Attributes: map[string]schema.Attribute{
-			"id": clusterSettingsIDAttribute("Always `sso_group_mappings`."),
+			"id":                          clusterSettingsIDAttribute("Always `sso_group_mappings`."),
+			"allow_removal_while_enabled": ssoRemovalWhileEnabledAttribute(),
 			"roles": schema.MapAttribute{
 				MarkdownDescription: "Role by group: `member`, `admin` or `read-only`, for 1 to 50 groups. A group is the exact value the provider sends in its " +
 					"groups claim, which in Microsoft Entra ID is the group's object id.",
@@ -417,6 +421,28 @@ func ssoMappingsChanges(stored, configured map[string]string) storedSettingChang
 	var changes storedSettingChanges
 	changes.add("roles", text(stored), text(configured))
 	return changes
+}
+
+// ModifyPlan warns when the mappings are about to go while single sign-on is
+// switched on. The same apply may switch it off first, so the destroy refuses
+// and not the plan.
+func (mappingsResource *organisationSSOGroupMappingsResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() || !request.Plan.Raw.IsNull() {
+		return
+	}
+	var state organisationSSOGroupMappingsModel
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	settings := ssoSettingsWhileEnabled(ctx, mappingsResource.requireOrganisationClient(&response.Diagnostics), &response.Diagnostics)
+	if settings != nil && len(settings.GroupMappings) > 0 {
+		detail := "Single sign-on is switched on. Members keep the role they have now, and a change of group no longer changes it."
+		if !state.AllowRemoval.ValueBool() {
+			detail += " The apply refuses this unless single sign-on is switched off before it gets here, or allow_removal_while_enabled = true was applied."
+		}
+		response.Diagnostics.AddWarning("Roles no longer follow the groups of the identity provider", detail)
+	}
 }
 
 func (mappingsResource *organisationSSOGroupMappingsResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
@@ -462,7 +488,9 @@ func (mappingsResource *organisationSSOGroupMappingsResource) Read(ctx context.C
 		response.State.RemoveResource(ctx)
 		return
 	}
-	state := organisationSSOGroupMappingsModel{ID: types.StringValue(ssoGroupMappingsID), Roles: applicationMapValue(ssoRolesFromMappings(stored.GroupMappings))}
+	var state organisationSSOGroupMappingsModel
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	state.ID, state.Roles = types.StringValue(ssoGroupMappingsID), applicationMapValue(ssoRolesFromMappings(stored.GroupMappings))
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
@@ -488,9 +516,11 @@ func (mappingsResource *organisationSSOGroupMappingsResource) Update(ctx context
 		ssoMappingsChanges(ssoRolesFromMappings(stored.GroupMappings), inState)) {
 		return
 	}
-	if _, setError := apiClient.SetSSOGroupMappings(ctx, ssoMappingsFromRoles(configured)); setError != nil {
-		response.Diagnostics.AddError("Unable to set the group mappings", cloudDNSAccessErrorText(setError))
-		return
+	if !maps.Equal(configured, inState) {
+		if _, setError := apiClient.SetSSOGroupMappings(ctx, ssoMappingsFromRoles(configured)); setError != nil {
+			response.Diagnostics.AddError("Unable to set the group mappings", cloudDNSAccessErrorText(setError))
+			return
+		}
 	}
 	plan.ID = types.StringValue(ssoGroupMappingsID)
 	response.Diagnostics.Append(response.State.Set(ctx, &plan)...)
@@ -500,6 +530,17 @@ func (mappingsResource *organisationSSOGroupMappingsResource) Update(ctx context
 func (mappingsResource *organisationSSOGroupMappingsResource) Delete(ctx context.Context, request resource.DeleteRequest, response *resource.DeleteResponse) {
 	apiClient := mappingsResource.requireOrganisationClient(&response.Diagnostics)
 	if apiClient == nil {
+		return
+	}
+	var state organisationSSOGroupMappingsModel
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if !state.AllowRemoval.ValueBool() && !response.Diagnostics.HasError() {
+		if settings := ssoSettingsWhileEnabled(ctx, apiClient, &response.Diagnostics); settings != nil && len(settings.GroupMappings) > 0 {
+			response.Diagnostics.AddError("Roles follow these group mappings", "Single sign-on is switched on. Nothing was removed. Set is_enabled = false on "+
+				"ankra_organisation_sso_policy and apply, or put the mappings back with allow_removal_while_enabled = true, apply, and then remove them.")
+		}
+	}
+	if response.Diagnostics.HasError() {
 		return
 	}
 	_, deleteError := apiClient.SetSSOGroupMappings(ctx, nil)

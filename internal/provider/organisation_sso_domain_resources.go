@@ -32,6 +32,7 @@ var (
 	_ resource.Resource                = (*organisationSSODomainResource)(nil)
 	_ resource.ResourceWithConfigure   = (*organisationSSODomainResource)(nil)
 	_ resource.ResourceWithImportState = (*organisationSSODomainResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*organisationSSODomainResource)(nil)
 	_ resource.Resource                = (*organisationSSODomainVerificationResource)(nil)
 	_ resource.ResourceWithConfigure   = (*organisationSSODomainVerificationResource)(nil)
 	_ resource.ResourceWithImportState = (*organisationSSODomainVerificationResource)(nil)
@@ -42,10 +43,11 @@ type organisationSSODomainResource struct {
 }
 
 type organisationSSODomainModel struct {
-	ID          types.String `tfsdk:"id"`
-	Domain      types.String `tfsdk:"domain"`
-	RecordName  types.String `tfsdk:"verification_record_name"`
-	RecordValue types.String `tfsdk:"verification_record_value"`
+	ID           types.String `tfsdk:"id"`
+	Domain       types.String `tfsdk:"domain"`
+	AllowRemoval types.Bool   `tfsdk:"allow_removal_while_enabled"`
+	RecordName   types.String `tfsdk:"verification_record_name"`
+	RecordValue  types.String `tfsdk:"verification_record_value"`
 }
 
 // NewOrganisationSSODomainResource returns the ankra_organisation_sso_domain
@@ -59,27 +61,32 @@ func (domainResource *organisationSSODomainResource) Metadata(_ context.Context,
 }
 
 func (domainResource *organisationSSODomainResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
+	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	response.Schema = schema.Schema{
 		MarkdownDescription: "An email domain the organisation claims for its single sign-on connection. The identity provider signs in only people whose " +
 			"address is on a domain the organisation has proved. The resource exports the TXT record that proves it; publish it, then verify the " +
 			"domain with `ankra_organisation_sso_domain_verification`. `example.com` does not cover `sub.example.com`, and public email providers " +
 			"cannot be claimed.\n\n" +
 			"**Destroying the resource stops people on that domain from signing in through the identity provider.** Active members on it become " +
-			"ordinary members and need another way to sign in; suspended ones stay suspended. The platform refuses to remove the last verified " +
-			"domain while single sign-on is switched on.\n\n" +
+			"ordinary members and need another way to sign in; suspended ones stay suspended. So while single sign-on is switched on, the plan warns " +
+			"and the apply refuses to remove or replace a verified domain. Switch single sign-on off first, or, to drop one of several domains, set " +
+			"`allow_removal_while_enabled = true`, apply, and then remove it. The platform always refuses to remove the last verified domain " +
+			"while single sign-on is switched on.\n\n" +
 			"It needs the connection, so refer to it or use `depends_on`, and the same token as `ankra_organisation_sso_connection`.",
 		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{MarkdownDescription: "Identifier of the claim.", Computed: true},
+			"id": schema.StringAttribute{MarkdownDescription: "Identifier of the claim.", Computed: true, PlanModifiers: keep},
 			"domain": schema.StringAttribute{
 				MarkdownDescription: "Email domain in lower case, such as `example.com`. Changing it replaces the claim.",
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				Validators:          []validator.String{deployPatternValidator{subject: "domain", pattern: ssoDomainPattern}},
 			},
-			"verification_record_name": schema.StringAttribute{MarkdownDescription: "Full name of the TXT record to publish.", Computed: true},
+			"allow_removal_while_enabled": ssoRemovalWhileEnabledAttribute(),
+			"verification_record_name":    schema.StringAttribute{MarkdownDescription: "Full name of the TXT record to publish.", Computed: true, PlanModifiers: keep},
 			"verification_record_value": schema.StringAttribute{
 				MarkdownDescription: "Value of the TXT record. It changes when an owner moves the connection to another identity provider.",
 				Computed:            true,
+				PlanModifiers:       keep,
 			},
 		},
 	}
@@ -97,6 +104,40 @@ func ssoFindDomain(settings *client.SSOSettings, isWanted func(client.SSODomain)
 func organisationSSODomainApply(model *organisationSSODomainModel, domain client.SSODomain) {
 	model.ID, model.Domain = types.StringValue(domain.ID), types.StringValue(domain.Domain)
 	model.RecordName, model.RecordValue = types.StringValue(domain.VerificationRecordName), types.StringValue(domain.VerificationRecordValue)
+}
+
+// ssoIsVerifiedInUse reports whether members sign in through the claim.
+func ssoIsVerifiedInUse(settings *client.SSOSettings, claimID string) bool {
+	if settings == nil {
+		return false
+	}
+	claimed := ssoFindDomain(settings, func(domain client.SSODomain) bool { return domain.ID == claimID })
+	return claimed != nil && claimed.IsVerified
+}
+
+// ModifyPlan warns when a verified domain is about to go while single sign-on
+// is switched on. The same apply may switch it off first, so the destroy
+// refuses and not the plan.
+func (domainResource *organisationSSODomainResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.State.Raw.IsNull() {
+		return
+	}
+	var state, plan organisationSSODomainModel
+	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
+	if !request.Plan.Raw.IsNull() {
+		response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	}
+	if response.Diagnostics.HasError() || plan.Domain.Equal(state.Domain) {
+		return
+	}
+	settings := ssoSettingsWhileEnabled(ctx, domainResource.requireOrganisationClient(&response.Diagnostics), &response.Diagnostics)
+	if ssoIsVerifiedInUse(settings, state.ID.ValueString()) {
+		detail := "Single sign-on is switched on, and members on this domain lose it as their way to sign in."
+		if !state.AllowRemoval.ValueBool() {
+			detail += " The apply refuses this unless single sign-on is switched off before it gets here, or allow_removal_while_enabled = true was applied."
+		}
+		response.Diagnostics.AddWarning("People on "+state.Domain.ValueString()+" can no longer sign in through the identity provider", detail)
+	}
 }
 
 func (domainResource *organisationSSODomainResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
@@ -148,7 +189,8 @@ func (domainResource *organisationSSODomainResource) Read(ctx context.Context, r
 	response.Diagnostics.Append(trackScope(ctx, apiClient, response.Private)...)
 }
 
-// Update is never called with a change: the domain replaces the claim.
+// Update only records allow_removal_while_enabled: the domain replaces the
+// claim.
 func (domainResource *organisationSSODomainResource) Update(_ context.Context, request resource.UpdateRequest, response *resource.UpdateResponse) {
 	response.State.Raw = request.Plan.Raw
 }
@@ -163,6 +205,18 @@ func (domainResource *organisationSSODomainResource) Delete(ctx context.Context,
 	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
 	if response.Diagnostics.HasError() {
 		return
+	}
+	if !state.AllowRemoval.ValueBool() {
+		settings := ssoSettingsWhileEnabled(ctx, apiClient, &response.Diagnostics)
+		if response.Diagnostics.HasError() {
+			return
+		}
+		if ssoIsVerifiedInUse(settings, state.ID.ValueString()) {
+			response.Diagnostics.AddError("Members sign in through "+state.Domain.ValueString(), "Single sign-on is switched on and this domain is verified. "+
+				"Nothing was removed. Set is_enabled = false on ankra_organisation_sso_policy and apply, or put the domain back with "+
+				"allow_removal_while_enabled = true, apply, and then remove it.")
+			return
+		}
 	}
 	deleteError := apiClient.RemoveSSODomain(ctx, state.ID.ValueString())
 	if deleteError == nil {

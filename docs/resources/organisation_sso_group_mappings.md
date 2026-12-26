@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Which organisation role each group of the identity provider gives. An organisation has one set of mappings, and this resource holds all of it. It needs ankra_organisation_sso_connection.
   ~> Once there is one mapping, roles follow groups. At each sign-in a member gets the highest role of their mapped groups, and a member in no mapped group, an admin included, goes back to jit_default_role. Owners and break-glass members keep their role. So map the group of your admins before anything else.
-  Creating the resource over other stored mappings is refused, so import them first. Destroying it removes every mapping; members keep the role they have then, and roles are managed in Ankra again.
+  Creating the resource over other stored mappings is refused, so import them first. Destroying it removes every mapping; members keep the role they have then, and roles are managed in Ankra again. While single sign-on is switched on, the plan warns about that and the apply refuses it. Switch single sign-on off first, or set allow_removal_while_enabled = true, apply, and then destroy.
   It needs the same token as ankra_organisation_sso_connection.
 ---
 
@@ -15,7 +15,7 @@ Which organisation role each group of the identity provider gives. An organisati
 
 ~> **Once there is one mapping, roles follow groups.** At each sign-in a member gets the highest role of their mapped groups, and a member in no mapped group, an admin included, goes back to `jit_default_role`. Owners and break-glass members keep their role. So map the group of your admins before anything else.
 
-Creating the resource over other stored mappings is refused, so import them first. Destroying it removes every mapping; members keep the role they have then, and roles are managed in Ankra again.
+Creating the resource over other stored mappings is refused, so import them first. Destroying it removes every mapping; members keep the role they have then, and roles are managed in Ankra again. While single sign-on is switched on, the plan warns about that and the apply refuses it. Switch single sign-on off first, or set `allow_removal_while_enabled = true`, apply, and then destroy.
 
 It needs the same token as `ankra_organisation_sso_connection`.
 
@@ -39,6 +39,10 @@ resource "ankra_organisation_sso_group_mappings" "organisation" {
 ### Required
 
 - `roles` (Map of String) Role by group: `member`, `admin` or `read-only`, for 1 to 50 groups. A group is the exact value the provider sends in its groups claim, which in Microsoft Entra ID is the group's object id.
+
+### Optional
+
+- `allow_removal_while_enabled` (Boolean) Set to `true` and apply to let a later destroy go through while single sign-on is switched on. Leave it out to have that refused.
 
 ### Read-Only
 

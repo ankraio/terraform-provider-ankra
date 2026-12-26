@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -33,6 +34,12 @@ var (
 	_ resource.ResourceWithImportState    = (*organisationSSOConnectionResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*organisationSSOConnectionResource)(nil)
 	_ resource.ResourceWithModifyPlan     = (*organisationSSOConnectionResource)(nil)
+)
+
+const (
+	ssoStillEnabledSummary = "Single sign-on is still switched on"
+	ssoStillEnabledDetail  = "Set is_enabled = false on ankra_organisation_sso_policy and apply, or switch it off in the portal, and check that the " +
+		"members who must keep access can sign in another way. Then destroy the connection. Nothing was removed."
 )
 
 type organisationSSOConnectionResource struct {
@@ -69,8 +76,9 @@ func (connectionResource *organisationSSOConnectionResource) Schema(_ context.Co
 			"provider, and keep the token Terraform uses with somebody who does not depend on it either.\n\n" +
 			"**Destroying the resource takes the sign-in of every account that exists only through this connection**, and revokes their tokens. " +
 			"Other members become ordinary members again, and suspended ones stay suspended. The claimed domains, the policy and the group " +
-			"mappings go with it. So a destroy is refused at plan while `deletion_protection` is `true`, which it is unless you say otherwise, and at " +
-			"apply while single sign-on is still switched on.\n\n" +
+			"mappings go with it. So the plan refuses a destroy while `deletion_protection` is `true`, which it is unless you say otherwise, and while " +
+			"single sign-on is still switched on. To remove it: set `is_enabled = false` on `ankra_organisation_sso_policy` and `deletion_protection = " +
+			"false` here, apply, check that everybody who needs access can sign in, then destroy.\n\n" +
 			"**The issuer and the client ID cannot be changed by Terraform.** The platform leaves that to an organisation owner in the portal, so " +
 			"the plan is refused; nothing here ever replaces the connection. The client secret can be changed in place. The platform cannot tell " +
 			"whether a new secret works until somebody signs in, so sign in once after changing it.\n\n" +
@@ -155,6 +163,10 @@ func (connectionResource *organisationSSOConnectionResource) ModifyPlan(ctx cont
 	if request.Plan.Raw.IsNull() {
 		if ssoIsProtected(state) {
 			response.Diagnostics.AddError("The single sign-on connection is protected", ssoProtectedDetail)
+			return
+		}
+		if settings := ssoSettingsWhileEnabled(ctx, connectionResource.requireOrganisationClient(&response.Diagnostics), &response.Diagnostics); settings != nil {
+			response.Diagnostics.AddError(ssoStillEnabledSummary, ssoStillEnabledDetail)
 		}
 		return
 	}
@@ -162,6 +174,33 @@ func (connectionResource *organisationSSOConnectionResource) ModifyPlan(ctx cont
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
 	if !response.Diagnostics.HasError() && ssoMovesProvider(state, plan) {
 		response.Diagnostics.AddError("Terraform cannot change the identity provider", ssoProviderChangeDetail)
+	}
+}
+
+// ssoSettingsWhileEnabled reads the settings for a plan or a destroy that must
+// not take single sign-on apart while members use it. It answers nil when it
+// is switched off or not configured, or after it added an error.
+func ssoSettingsWhileEnabled(ctx context.Context, apiClient *client.Client, diagnostics *diag.Diagnostics) *client.SSOSettings {
+	if apiClient == nil {
+		return nil
+	}
+	settings, readError := apiClient.GetSSOSettings(ctx)
+	if readError != nil {
+		diagnostics.AddError("Unable to read the single sign-on settings", cloudDNSAccessErrorText(readError))
+		return nil
+	}
+	if settings.Connection == nil || !settings.Connection.IsEnabled {
+		return nil
+	}
+	return settings
+}
+
+// ssoRemovalWhileEnabledAttribute is the opt-in of a resource that is part of
+// how members sign in.
+func ssoRemovalWhileEnabledAttribute() schema.BoolAttribute {
+	return schema.BoolAttribute{
+		MarkdownDescription: "Set to `true` and apply to let a later destroy go through while single sign-on is switched on. Leave it out to have that refused.",
+		Optional:            true,
 	}
 }
 
@@ -225,7 +264,13 @@ func (connectionResource *organisationSSOConnectionResource) Read(ctx context.Co
 	if stored == nil {
 		return
 	}
-	state.ID = types.StringValue(stored.Connection.ID)
+	if stored.Connection.ID != state.ID.ValueString() {
+		response.Diagnostics.AddWarning("The organisation has another single sign-on connection",
+			"Connection "+state.ID.ValueString()+" is gone, and "+stored.Connection.ID+" signs in through "+stored.Connection.Issuer+". Terraform does not manage "+
+				"that one, so it is not taken into state. Check who made it before you import it: terraform import <address> "+stored.Connection.ID)
+		response.State.RemoveResource(ctx)
+		return
+	}
 	state.Issuer, state.ClientID = types.StringValue(stored.Connection.Issuer), types.StringValue(stored.Connection.ClientID)
 	state.RedirectURI = types.StringValue(stored.RedirectURI)
 	if state.DeletionProtection.IsNull() {
@@ -317,8 +362,7 @@ func (connectionResource *organisationSSOConnectionResource) Delete(ctx context.
 		return
 	}
 	if stored.Connection.IsEnabled {
-		response.Diagnostics.AddError("Single sign-on is still switched on", "Set is_enabled = false on ankra_organisation_sso_policy, or switch it off in the "+
-			"portal, and check that the members who must keep access can sign in another way. Then destroy the connection. Nothing was removed.")
+		response.Diagnostics.AddError(ssoStillEnabledSummary, ssoStillEnabledDetail)
 		return
 	}
 	if deleteError := apiClient.DeleteSSOConnection(ctx); deleteError != nil {
@@ -326,7 +370,8 @@ func (connectionResource *organisationSSOConnectionResource) Delete(ctx context.
 	}
 }
 
-// ImportState imports the organisation's connection; the read answers its id.
+// ImportState imports the organisation's connection by its id. The read
+// refuses the id of another one.
 func (connectionResource *organisationSSOConnectionResource) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), request, response)
 }

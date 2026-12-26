@@ -4,7 +4,7 @@ page_title: "ankra_organisation_sso_domain Resource - ankra"
 subcategory: ""
 description: |-
   An email domain the organisation claims for its single sign-on connection. The identity provider signs in only people whose address is on a domain the organisation has proved. The resource exports the TXT record that proves it; publish it, then verify the domain with ankra_organisation_sso_domain_verification. example.com does not cover sub.example.com, and public email providers cannot be claimed.
-  Destroying the resource stops people on that domain from signing in through the identity provider. Active members on it become ordinary members and need another way to sign in; suspended ones stay suspended. The platform refuses to remove the last verified domain while single sign-on is switched on.
+  Destroying the resource stops people on that domain from signing in through the identity provider. Active members on it become ordinary members and need another way to sign in; suspended ones stay suspended. So while single sign-on is switched on, the plan warns and the apply refuses to remove or replace a verified domain. Switch single sign-on off first, or, to drop one of several domains, set allow_removal_while_enabled = true, apply, and then remove it. The platform always refuses to remove the last verified domain while single sign-on is switched on.
   It needs the connection, so refer to it or use depends_on, and the same token as ankra_organisation_sso_connection.
 ---
 
@@ -12,7 +12,7 @@ description: |-
 
 An email domain the organisation claims for its single sign-on connection. The identity provider signs in only people whose address is on a domain the organisation has proved. The resource exports the TXT record that proves it; publish it, then verify the domain with `ankra_organisation_sso_domain_verification`. `example.com` does not cover `sub.example.com`, and public email providers cannot be claimed.
 
-**Destroying the resource stops people on that domain from signing in through the identity provider.** Active members on it become ordinary members and need another way to sign in; suspended ones stay suspended. The platform refuses to remove the last verified domain while single sign-on is switched on.
+**Destroying the resource stops people on that domain from signing in through the identity provider.** Active members on it become ordinary members and need another way to sign in; suspended ones stay suspended. So while single sign-on is switched on, the plan warns and the apply refuses to remove or replace a verified domain. Switch single sign-on off first, or, to drop one of several domains, set `allow_removal_while_enabled = true`, apply, and then remove it. The platform always refuses to remove the last verified domain while single sign-on is switched on.
 
 It needs the connection, so refer to it or use `depends_on`, and the same token as `ankra_organisation_sso_connection`.
 
@@ -38,6 +38,10 @@ output "sso_txt_record" {
 ### Required
 
 - `domain` (String) Email domain in lower case, such as `example.com`. Changing it replaces the claim.
+
+### Optional
+
+- `allow_removal_while_enabled` (Boolean) Set to `true` and apply to let a later destroy go through while single sign-on is switched on. Leave it out to have that refused.
 
 ### Read-Only
 
