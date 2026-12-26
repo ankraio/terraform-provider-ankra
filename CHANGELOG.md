@@ -4,6 +4,11 @@ FEATURES:
 
 * **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
 * **New Resource:** `ankra_service_alert` - an alert of one managed service: not answering, a copy not ready, disk above a threshold or a failed backup, sent to 1 to 5 alert destinations. Needs the new Services page switched on for the organisation.
+* **New Resource:** `ankra_organisation_sso_connection` - the OpenID Connect identity provider an organisation signs in with. The client secret can be write-only. Destroy is refused while `deletion_protection` is on, which is the default, or while single sign-on is switched on. The issuer and client ID can only be changed in the portal.
+* **New Resource:** `ankra_organisation_sso_domain` and `ankra_organisation_sso_domain_verification` - claim an email domain, and verify it once its TXT record is published. A verified domain is not removed while single sign-on is switched on, unless `allow_removal_while_enabled = true`.
+* **New Resource:** `ankra_organisation_sso_policy` - whether single sign-on is on, whether it is required, and the break-glass members. A plan that requires it before anybody has signed in through it is refused. Destroy changes nothing.
+* **New Resource:** `ankra_organisation_sso_group_mappings` - organisation role by identity provider group. Not removed while single sign-on is switched on, unless `allow_removal_while_enabled = true`.
+* **New Data Source:** `ankra_organisation_sso` - the organisation's single sign-on settings, with the redirect URI to register.
 
 ## 0.7.1 (2026-12-23)
 
