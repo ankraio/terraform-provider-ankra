@@ -4,6 +4,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -44,6 +45,9 @@ func checkRedirect(request *http.Request, via []*http.Request) error {
 	if request.Response != nil {
 		refusal.StatusCode = request.Response.StatusCode
 	}
+	if previous.URL.Scheme == request.URL.Scheme && strings.EqualFold(previous.URL.Host, request.URL.Host) {
+		refusal.Remedy = "set base_url (or ANKRA_BASE_URL) to the address that answers without a redirect"
+	}
 	switch {
 	case previous.URL.Scheme == "https" && request.URL.Scheme != "https":
 		refusal.Reason = "it leaves https"
@@ -74,4 +78,15 @@ func usesDefaultPort(address *url.URL) bool {
 		return address.Scheme == "https"
 	}
 	return false
+}
+
+// requestError describes a request that got no answer. net/http puts the whole
+// redirect address, path and query included, in front of a refused redirect,
+// so that one is reported on its own.
+func requestError(transportError error) error {
+	var redirectError *RedirectError
+	if errors.As(transportError, &redirectError) {
+		transportError = redirectError
+	}
+	return fmt.Errorf("performing request: %w", transportError)
 }

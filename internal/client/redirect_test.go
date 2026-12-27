@@ -110,8 +110,8 @@ func TestRedirectsWithinTheHostAreFollowed(t *testing.T) {
 			var answer struct {
 				Answer string `json:"answer"`
 			}
-			if requestError := fixture.apiClient.doRequest(context.Background(), testCase.method, "/thing", requestBody, &answer); requestError != nil {
-				t.Fatalf("the redirect was not followed: %v", requestError)
+			if sendError := fixture.apiClient.doRequest(context.Background(), testCase.method, "/thing", requestBody, &answer); sendError != nil {
+				t.Fatalf("the redirect was not followed: %v", sendError)
 			}
 			if answer.Answer != "yes" || len(fixture.arrived) != len(testCase.locations)+1 {
 				t.Fatalf("answer %q after %v", answer.Answer, fixture.arrived)
@@ -197,12 +197,12 @@ func TestOtherRedirectsAreRefused(t *testing.T) {
 			if testCase.method == http.MethodPost || testCase.method == http.MethodPut {
 				requestBody = map[string]string{"name": "value"}
 			}
-			requestError := fixture.apiClient.doRequest(context.Background(), testCase.method, "/thing", requestBody, nil)
+			sendError := fixture.apiClient.doRequest(context.Background(), testCase.method, "/thing", requestBody, nil)
 			var redirectError *RedirectError
-			if !errors.As(requestError, &redirectError) {
-				t.Fatalf("error = %v, want the redirect refused", requestError)
+			if !errors.As(sendError, &redirectError) {
+				t.Fatalf("error = %v, want the redirect refused", sendError)
 			}
-			message := requestError.Error()
+			message := sendError.Error()
 			if redirectError.StatusCode != testCase.statusCode || !strings.Contains(message, testCase.reason) || !strings.Contains(message, "set base_url (or ANKRA_BASE_URL) to") {
 				t.Errorf("error = %q, want it to say %q and what to set", message, testCase.reason)
 			}
@@ -218,7 +218,7 @@ func TestOtherRedirectsAreRefused(t *testing.T) {
 }
 
 func TestRedirectRuleHoldsWithoutAttemptTimeoutAndForLogos(t *testing.T) {
-	locations := map[string]string{"https://example.com/thing": "https://example.org/thing"}
+	locations := map[string]string{"https://example.com/thing": "https://example.org/thing?code=word"}
 	for name, send := range map[string]func(*Client) error{
 		"without the attempt timeout": func(apiClient *Client) error {
 			return apiClient.withoutAttemptTimeout().doRequest(context.Background(), http.MethodPost, "/thing", map[string]string{"name": "value"}, nil)
@@ -231,8 +231,12 @@ func TestRedirectRuleHoldsWithoutAttemptTimeoutAndForLogos(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fixture := newRedirectFixture(t, "https://example.com", http.StatusTemporaryRedirect, locations)
 			var redirectError *RedirectError
-			if requestError := send(fixture.apiClient); !errors.As(requestError, &redirectError) {
-				t.Fatalf("error = %v, want the redirect refused", requestError)
+			sendError := send(fixture.apiClient)
+			if !errors.As(sendError, &redirectError) {
+				t.Fatalf("error = %v, want the redirect refused", sendError)
+			}
+			if strings.Contains(sendError.Error(), "code=word") {
+				t.Errorf("the error repeats the query of the redirect: %q", sendError)
 			}
 			if len(fixture.arrived) != 1 {
 				t.Errorf("%v arrived, want the first request only", fixture.arrived)

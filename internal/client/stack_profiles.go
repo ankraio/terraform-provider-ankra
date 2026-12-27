@@ -382,7 +382,7 @@ func (client *Client) stackProfileLogoAttempt(ctx context.Context, method, path 
 	}
 	response, err := client.HTTPClient.Do(request)
 	if err != nil {
-		return nil, 0, fmt.Errorf("performing request: %w", err)
+		return nil, 0, requestError(err)
 	}
 	defer response.Body.Close()
 	responseBytes, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBodySize))

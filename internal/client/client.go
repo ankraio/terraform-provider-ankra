@@ -220,7 +220,7 @@ func (client *Client) attempt(ctx context.Context, method, path string, encodedB
 
 	response, err := client.HTTPClient.Do(request)
 	if err != nil {
-		return nil, 0, fmt.Errorf("performing request: %w", err)
+		return nil, 0, requestError(err)
 	}
 	defer response.Body.Close()
 
