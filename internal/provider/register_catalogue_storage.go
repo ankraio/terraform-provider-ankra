@@ -8,7 +8,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
 
-// catalogueAndStorageResources are stack profiles, backup vaults, buckets and the image registry.
+// catalogueAndStorageResources are stack profiles, backup vaults, buckets, the image registry, Ankra Pages and the domain landing page.
 func catalogueAndStorageResources() []func() resource.Resource {
 	return []func() resource.Resource{
 		NewStackProfileResource,
@@ -21,6 +21,14 @@ func catalogueAndStorageResources() []func() resource.Resource {
 		NewRegistryProjectResource,
 		NewRegistryRobotResource,
 		NewRegistryRetentionResource,
+		NewPagesCustomDomainResource,
+		NewPagesPrimaryDomainResource,
+		NewPagesSiteGrantResource,
+		NewPagesSiteNetworksResource,
+		NewPagesSiteHeadersResource,
+		NewPagesRulesResource,
+		NewDomainLandingPageResource,
+		NewDomainLandingLogoResource,
 	}
 }
 
