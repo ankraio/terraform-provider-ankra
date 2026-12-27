@@ -12,6 +12,11 @@ Authenticate with an Ankra API token, supplied either on the provider block or
 via the `ANKRA_TOKEN` environment variable. The API endpoint can be overridden
 with `base_url` or the `ANKRA_BASE_URL` environment variable.
 
+The provider follows a redirect only within the platform address's own host.
+Any other redirect is an error that names the address it leads to: set
+`base_url` to the address your platform answers on. While `base_url` depends on
+a value that is only known after apply, the provider sends no request.
+
 ## Example Usage
 
 {{ tffile "examples/provider/provider.tf" }}

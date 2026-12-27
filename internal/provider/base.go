@@ -72,9 +72,13 @@ func (holder *configuredClient) requireOrganisationClient(diagnostics *diag.Diag
 		return nil
 	}
 	if holder.client.UnresolvedScope != "" {
+		reason := "they would act in a different organisation or project"
+		if holder.client.UnresolvedScope == "base_url" {
+			reason = "they need the address of your platform"
+		}
 		diagnostics.AddError("Provider "+holder.client.UnresolvedScope+" is not known",
 			"The provider's "+holder.client.UnresolvedScope+" depends on a value that is only known after apply. "+
-				"Requests are not sent without it, because they would act in a different organisation or project. "+
+				"Requests are not sent without it, because "+reason+". "+
 				"Set it from a known value, or apply the resource it depends on first (-target).")
 		return nil
 	}

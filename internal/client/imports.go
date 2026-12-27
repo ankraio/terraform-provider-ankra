@@ -256,7 +256,7 @@ func (client *Client) ImportCluster(ctx context.Context, request ImportClusterRe
 // has no per-attempt timeout, leaving the deadline to the caller's context.
 func (client *Client) withoutAttemptTimeout() *Client {
 	copied := *client
-	httpClient := http.Client{}
+	httpClient := http.Client{CheckRedirect: checkRedirect}
 	if client.HTTPClient != nil {
 		httpClient = *client.HTTPClient
 	}

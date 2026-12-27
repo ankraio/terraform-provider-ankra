@@ -1,5 +1,10 @@
 ## 0.8.0 (Unreleased)
 
+BREAKING CHANGES:
+
+* The provider follows a redirect only within the platform address's own host: the same host name, the same scheme or `http` to `https`, the same port or the default one on each side, and at most three redirects. A create or change that is answered with a 301, 302 or 303 is an error too. A `base_url` or `ANKRA_BASE_URL` that works only through a redirect to another host, for example an old domain or the name with or without `www`, stops working: set it to the address your platform answers on. The error names that address.
+* While `base_url` depends on a value that is only known after apply, the provider sends no request, as for `organisation_id` and `project_id`. A plan that has to read from the platform then fails and says so: set `base_url` from a known value, or apply the resource it depends on first with `-target`.
+
 FEATURES:
 
 * **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.

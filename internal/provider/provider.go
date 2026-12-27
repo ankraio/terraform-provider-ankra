@@ -117,6 +117,8 @@ func (providerInstance *ankraProvider) Configure(ctx context.Context, request pr
 	apiClient.OrganisationID = organisationID
 	applyProjectReference(apiClient, projectReference)
 	switch {
+	case config.BaseURL.IsUnknown():
+		apiClient.UnresolvedScope = "base_url"
 	case !organisationKnown:
 		apiClient.UnresolvedScope = "organisation_id"
 	case !projectKnown:
