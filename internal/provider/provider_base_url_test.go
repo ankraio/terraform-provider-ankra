@@ -66,7 +66,11 @@ func TestProviderBaseURL(t *testing.T) {
 			if response.Diagnostics.HasError() {
 				t.Fatalf("the address was refused: %v", response.Diagnostics)
 			}
-			if apiClient := response.ResourceData.(*client.Client); apiClient.BaseURL != testCase.expected {
+			apiClient, isClient := response.ResourceData.(*client.Client)
+			if !isClient {
+				t.Fatal("the provider configured no client")
+			}
+			if apiClient.BaseURL != testCase.expected {
 				t.Errorf("the provider calls %q, want %q", apiClient.BaseURL, testCase.expected)
 			}
 		})

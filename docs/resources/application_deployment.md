@@ -50,7 +50,7 @@ resource "ankra_application_deployment" "production" {
 ### Optional
 
 - `deploy_mode` (String) `quick` or `high_availability`. Defaults to `quick`. Changing it redeploys in place.
-- `inputs` (Map of String) Deploy options the application declares, such as `ingress_host`, by name. Changing them redeploys in place; an option removed here returns to the application's default. The platform does not report the options back, so a change made outside Terraform is not detected.
+- `inputs` (Map of String, Sensitive) Deploy options the application declares, such as `ingress_host`, by name. Changing them redeploys in place; an option removed here returns to the application's default. The platform does not report the options back, so a change made outside Terraform is not detected. Treated as sensitive because an option can carry a credential.
 - `namespace` (String) Namespace to deploy into. Defaults to one the platform derives from the application name. Changing it replaces the deployment.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 

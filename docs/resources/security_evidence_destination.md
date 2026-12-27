@@ -54,7 +54,7 @@ Optional:
 
 - `api_base_url` (String) Vanta API base address.
 - `document_id` (String) Vanta document the evidence is attached to.
-- `url` (String) Wazuh relay or webhook address.
+- `url` (String, Sensitive) Wazuh relay or webhook address. Treated as sensitive because an address can carry a credential.
 
 ## Import
 

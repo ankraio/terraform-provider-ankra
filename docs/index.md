@@ -44,7 +44,7 @@ variable "ankra_token" {
 
 ### Optional
 
-- `base_url` (String) Base URL of the Ankra platform API. May also be set with the `ANKRA_BASE_URL` environment variable. Defaults to `https://platform.ankra.app`.
+- `base_url` (String) Base URL of the Ankra platform API. May also be set with the `ANKRA_BASE_URL` environment variable. Defaults to `https://platform.ankra.app`. It must be an `https` address without a user name, password, query or fragment; `http` is accepted only for a loopback address such as `http://localhost:8080`.
 - `organisation_id` (String) ID (UUID) of the organisation to act in, when the token's user belongs to more than one. Sent as the `X-Ankra-Organisation-Id` header, the same override as the CLI's `--org` flag. May also be set with the `ANKRA_ORG` environment variable, the variable the CLI reads for the same override (an ID here, not a slug). Defaults to the organisation the token is bound to.
 - `project_id` (String) Project to act in, for organisations that use projects: its ID (UUID) or its slug. Sent as the `X-Ankra-Project-Id` header. May also be set with the `ANKRA_PROJECT_ID` environment variable. A slug is resolved to the project's ID once, from the organisation's project list, before the first request; a slug that matches no project the token can see fails every resource and data source rather than falling back to another project. Set it whenever the organisation has projects: without it the platform scopes every request to the project the token's user last selected in the portal, so switching project there would change what Terraform sees.
 - `token` (String, Sensitive) Ankra API token. May also be set with the `ANKRA_TOKEN` environment variable.

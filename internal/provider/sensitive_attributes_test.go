@@ -48,6 +48,8 @@ var readableAttributes = map[string][]string{
 		"ankra_addon_definition.icon_url",
 		"ankra_addon_definition.website_url",
 		"ankra_application.container_image_url",
+		"ankra_domain_landing_page.buttons.url",
+		"ankra_pages_custom_domain.url",
 		"ankra_playground.starter_url",
 		"ankra_stack_profile.logo_url",
 		"data.ankra_application.app_repo_url",
