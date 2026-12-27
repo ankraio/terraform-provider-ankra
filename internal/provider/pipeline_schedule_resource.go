@@ -79,8 +79,9 @@ func (scheduleResource *pipelineScheduleResource) Schema(_ context.Context, _ re
 		Optional:            true,
 	}
 	attributes["inputs"] = schema.MapAttribute{
-		MarkdownDescription: "Pipeline inputs the scheduled run starts with.",
+		MarkdownDescription: "Pipeline inputs the scheduled run starts with. Treated as sensitive because an input can carry a credential.",
 		Optional:            true,
+		Sensitive:           true,
 		ElementType:         types.StringType,
 	}
 	attributes["enabled"] = schema.BoolAttribute{

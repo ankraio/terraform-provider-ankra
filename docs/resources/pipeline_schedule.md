@@ -38,7 +38,7 @@ resource "ankra_pipeline_schedule" "nightly" {
 
 - `application_id` (String) Application whose linked repository the schedule runs. Set exactly one of `application_id` and `repository_id`. The application must already be connected to Ankra Pipelines, which happens when its setup pull request is merged; until then the platform answers 404, so apply this in a second phase after a new `ankra_application`. Changing it replaces the resource.
 - `enabled` (Boolean) Whether the schedule fires. Defaults to `true`.
-- `inputs` (Map of String) Pipeline inputs the scheduled run starts with.
+- `inputs` (Map of String, Sensitive) Pipeline inputs the scheduled run starts with. Treated as sensitive because an input can carry a credential.
 - `ref` (String) Branch or tag the scheduled run checks out. Unset runs the default branch.
 - `repository_id` (String) Connected repository that the schedule runs. Set exactly one of `application_id` and `repository_id`. Changing it replaces the resource.
 - `timezone` (String) IANA timezone the expression is read in. Defaults to `UTC`.

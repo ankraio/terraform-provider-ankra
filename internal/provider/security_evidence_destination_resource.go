@@ -94,7 +94,11 @@ func (destination *securityEvidenceDestinationResource) Schema(_ context.Context
 				Attributes: map[string]schema.Attribute{
 					"api_base_url": securityEvidenceConfigString("Vanta API base address."),
 					"document_id":  securityEvidenceConfigString("Vanta document the evidence is attached to."),
-					"url":          securityEvidenceConfigString("Wazuh relay or webhook address."),
+					"url": schema.StringAttribute{
+						MarkdownDescription: "Wazuh relay or webhook address. Treated as sensitive because an address can carry a credential.",
+						Optional:            true,
+						Sensitive:           true,
+					},
 				},
 			},
 			"credential_wo": schema.MapAttribute{

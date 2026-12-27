@@ -205,7 +205,7 @@ Optional:
 
 Required:
 
-- `manifest_base64` (String) Base64-encoded manifest content.
+- `manifest_base64` (String, Sensitive) Base64-encoded manifest content. Treated as sensitive because a manifest can be a Kubernetes Secret.
 - `name` (String) Name of the manifest.
 
 Optional:

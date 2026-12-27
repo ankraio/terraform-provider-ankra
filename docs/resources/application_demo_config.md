@@ -59,7 +59,7 @@ output "demo_password" {
 Required:
 
 - `name` (String) Variable name.
-- `value` (String) Variable value.
+- `value` (String, Sensitive) Variable value.
 
 Optional:
 

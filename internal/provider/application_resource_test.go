@@ -707,6 +707,16 @@ resource "ankra_application_demo_config" "web" {
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		// A destroy step with a Check refreshes between its plan and its apply.
+		// Terraform writes the sensitive paths of a resource in no fixed order,
+		// so with two or more of them that refresh can make the plan stale.
+		CheckDestroy: func(_ *terraform.State) error {
+			stored := fake.demos["app-1"]
+			if environment, _ := stored["env"].([]any); stored["protected"] != false || len(environment) != 0 {
+				return fmt.Errorf("destroy did not restore the defaults: %v", stored)
+			}
+			return nil
+		},
 		Steps: []resource.TestStep{
 			{
 				Config: protected,
@@ -742,17 +752,6 @@ resource "ankra_application_demo_config" "web" {
 				ImportStateVerify:                    true,
 				ImportStateVerifyIdentifierAttribute: "application_id",
 				ImportStateVerifyIgnore:              []string{"generated_password"},
-			},
-			{
-				Config:  plain,
-				Destroy: true,
-				Check: func(_ *terraform.State) error {
-					stored := fake.demos["app-1"]
-					if environment, _ := stored["env"].([]any); stored["protected"] != false || len(environment) != 0 {
-						return fmt.Errorf("destroy did not restore the defaults: %v", stored)
-					}
-					return nil
-				},
 			},
 		},
 	})

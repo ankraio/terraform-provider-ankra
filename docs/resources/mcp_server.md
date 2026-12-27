@@ -37,7 +37,7 @@ resource "ankra_mcp_server" "sentry" {
 
 - `name` (String) Server name, unique in the organisation, without spaces or `/`. Changing it re-registers the server.
 - `transport` (String) Transport: `http`, `sse` or `stdio`. Changing it re-registers the server.
-- `url` (String) Endpoint URL. For `http` and `sse` it must be a public http(s) endpoint; for `stdio` it is only an identifier.
+- `url` (String, Sensitive) Endpoint URL. For `http` and `sse` it must be a public http(s) endpoint; for `stdio` it is only an identifier. Treated as sensitive because an address can carry a credential.
 
 ### Optional
 
