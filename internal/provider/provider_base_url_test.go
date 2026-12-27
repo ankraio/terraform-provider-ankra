@@ -19,8 +19,10 @@ func TestProviderBaseURL(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		configured  any
 		environment string
+		allowHTTP   string
 		expected    string
 		refusal     string
+		warning     bool
 	}{
 		"unset":                       {expected: client.DefaultBaseURL},
 		"configured":                  {configured: "https://platform.example.com/", expected: "https://platform.example.com"},
@@ -30,6 +32,15 @@ func TestProviderBaseURL(t *testing.T) {
 		"loopback":                    {configured: "http://127.0.0.1:8080", expected: "http://127.0.0.1:8080"},
 		"http":                        {configured: "http://platform.example.com", refusal: "must start with https://"},
 		"http from the environment":   {environment: "http://platform.example.com", refusal: "ANKRA_BASE_URL"},
+		"http names the variable":     {configured: "http://platform.example.com", refusal: "ANKRA_ALLOW_INSECURE_HTTP=1"},
+		"http with another value":     {configured: "http://platform.example.com", allowHTTP: "true", refusal: "must start with https://"},
+		"http allowed":                {configured: "http://platform.example.com/", allowHTTP: "1", expected: "http://platform.example.com", warning: true},
+		"http allowed, environment":   {environment: "http://platform.example.com", allowHTTP: "1", expected: "http://platform.example.com", warning: true},
+		"https with http allowed":     {configured: "https://platform.example.com", allowHTTP: "1", expected: "https://platform.example.com"},
+		"loopback with http allowed":  {configured: "http://localhost:8080", allowHTTP: "1", expected: "http://localhost:8080"},
+		"user name with http allowed": {configured: "http://person:word@example.com", allowHTTP: "1", refusal: "user name or password"},
+		"query with http allowed":     {configured: "http://example.com?option=1", allowHTTP: "1", refusal: "query"},
+		"fragment with http allowed":  {configured: "http://example.com#part", allowHTTP: "1", refusal: "fragment"},
 		"user name":                   {configured: "https://person:word@example.com", refusal: "user name or password"},
 		"query":                       {configured: "https://example.com?option=1", refusal: "query"},
 		"fragment":                    {configured: "https://example.com#part", refusal: "fragment"},
@@ -40,6 +51,7 @@ func TestProviderBaseURL(t *testing.T) {
 			}
 			t.Setenv(baseURLEnvironmentVariable, testCase.environment)
 			t.Setenv(tokenEnvironmentVariable, "token")
+			t.Setenv(client.AllowInsecureHTTPEnvironmentVariable, testCase.allowHTTP)
 			providerInstance := New("test")()
 			schemaResponse := &provider.SchemaResponse{}
 			providerInstance.Schema(context.Background(), provider.SchemaRequest{}, schemaResponse)
@@ -65,6 +77,14 @@ func TestProviderBaseURL(t *testing.T) {
 			}
 			if response.Diagnostics.HasError() {
 				t.Fatalf("the address was refused: %v", response.Diagnostics)
+			}
+			warnings := response.Diagnostics.Warnings()
+			if testCase.warning != (len(warnings) == 1) || len(warnings) > 1 {
+				t.Fatalf("warnings = %v, want one: %t", warnings, testCase.warning)
+			}
+			if testCase.warning && (!strings.Contains(warnings[0].Summary(), "unencrypted") ||
+				strings.Contains(warnings[0].Summary()+warnings[0].Detail(), "example.com")) {
+				t.Errorf("the warning must say that the token is sent unencrypted and not name the address: %v", warnings[0])
 			}
 			apiClient, isClient := response.ResourceData.(*client.Client)
 			if !isClient {

@@ -66,7 +66,8 @@ func (providerInstance *ankraProvider) Schema(_ context.Context, _ provider.Sche
 			},
 			"base_url": schema.StringAttribute{
 				MarkdownDescription: "Base URL of the Ankra platform API. May also be set with the `ANKRA_BASE_URL` environment variable. Defaults to `" + client.DefaultBaseURL + "`. " +
-					"It must be an `https` address without a user name, password, query or fragment; `http` is accepted only for a loopback address such as `http://localhost:8080`.",
+					"It must be an `https` address without a user name, password, query or fragment; `http` is accepted only for a loopback address such as `http://localhost:8080`, " +
+					"or on any host, with a warning, when the `" + client.AllowInsecureHTTPEnvironmentVariable + "=1` environment variable is set.",
 				Optional: true,
 			},
 			"organisation_id": schema.StringAttribute{
@@ -100,11 +101,16 @@ func (providerInstance *ankraProvider) Configure(ctx context.Context, request pr
 		baseURL = strings.TrimSpace(config.BaseURL.ValueString())
 	}
 
-	if validationError := client.ValidateBaseURL(baseURL); validationError != nil {
+	if validationError := client.ValidateBaseURL(baseURL, os.Getenv(client.AllowInsecureHTTPEnvironmentVariable) == "1"); validationError != nil {
 		response.Diagnostics.AddAttributeError(path.Root("base_url"), "Invalid base_url",
 			"The provider sends its API token to this address, so "+validationError.Error()+". Check base_url and the "+
 				baseURLEnvironmentVariable+" environment variable.")
 		return
+	}
+	if client.SendsTokenUnencrypted(baseURL) {
+		response.Diagnostics.AddAttributeWarning(path.Root("base_url"), "The API token is sent unencrypted",
+			"The platform address uses http, which "+client.AllowInsecureHTTPEnvironmentVariable+"=1 allows, so the API token and "+
+				"everything else the provider sends can be read on the network. Use an https address.")
 	}
 
 	organisationID, organisationKnown := scopeIdentifier(config.OrganisationID, organisationIDEnvironmentVariable, "organisation_id", false, &response.Diagnostics)

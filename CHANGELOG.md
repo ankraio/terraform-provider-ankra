@@ -1,5 +1,13 @@
 ## 0.8.0 (Unreleased)
 
+BREAKING CHANGES:
+
+These can stop a configuration that works today. Read them before you upgrade.
+
+* These arguments are now sensitive: `manifest_base64` on `ankra_cluster`, `env` values on `ankra_application_demo_config`, `inputs` on `ankra_application_deployment`, `inputs` on `ankra_pipeline_schedule`, `url` on `ankra_mcp_server` and `config.url` on `ankra_security_evidence_destination`. An `output` that shows one of them fails until it has `sensitive = true`, and `for_each` cannot use one directly.
+* An `http` address in `base_url` or `ANKRA_BASE_URL` is refused when its host is not a loopback address, unless the environment variable `ANKRA_ALLOW_INSECURE_HTTP=1` is set. With it the provider works as before and warns that the API token is sent unencrypted. The Ankra CLI reads the same variable.
+* An address in `base_url` or `ANKRA_BASE_URL` that holds a user name, password, query or fragment is refused, also with that variable set.
+
 FEATURES:
 
 * **New Resource:** `ankra_alert_stop_setting` - what happens to an alert's ticket once the alert stops firing (`close` after a quiet period, or `keep_open`), for the organisation, one environment label or one cluster. A create adopts a matching setting and refuses a different one. Destroy removes an environment's or a cluster's setting and writes the default back over the organisation's own.
@@ -27,8 +35,8 @@ ENHANCEMENTS:
 
 * Changing the name of a cluster no longer replaces it. `cluster_name` on `ankra_cluster` and `name` on every provisioned and managed cluster resource rename the cluster in place. The platform refuses to rename a cluster that is connected to a Git repository, which every `ankra_cluster` is, and a cluster on Ankra Cloud; the apply then fails and the cluster stays as it is. To replace a cluster on purpose, use `terraform apply -replace`.
 * Changing `description` on a provisioned or managed cluster resource changes it in place instead of replacing the cluster. A description changed outside Terraform now shows in the next plan, but only where the argument is set.
-* Hardening: more arguments are marked sensitive, so the plan shows `(sensitive value)` in place of their content: `manifest_base64` on `ankra_cluster`, `env` values on `ankra_application_demo_config`, `inputs` on `ankra_application_deployment` and `ankra_pipeline_schedule`, `url` on `ankra_mcp_server` and `config.url` on `ankra_security_evidence_destination`. No resource changes and nothing is applied again. An `output` that shows one of them now needs `sensitive = true`, and a `for_each` cannot use one directly. Review a manifest's content in your configuration, because the plan only says that it changes.
-* Hardening: `base_url` and `ANKRA_BASE_URL` must be an `https` address without a user name, password, query or fragment. `http` is accepted only for a loopback address, such as `http://localhost:8080`. An `https` address that worked before works as it did.
+* Hardening: the plan shows `(sensitive value)` in place of the content of the arguments listed under BREAKING CHANGES. Marking them changes no resource. Review a manifest's content in your configuration, because the plan only says that it changes.
+* Hardening: the provider checks `base_url` and `ANKRA_BASE_URL` before it sends a request. An `https` address that worked before works as it did, unless it holds one of the parts listed under BREAKING CHANGES.
 * Hardening: a long error answer from the platform is shortened in Terraform's error messages, and parts of the request that an answer repeats are left out of more of them.
 
 ## 0.7.1 (2026-12-23)

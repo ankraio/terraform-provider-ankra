@@ -26,8 +26,13 @@ func TestValidateBaseURLKeepsValidAddressesAsTheyWere(t *testing.T) {
 		"http://127.8.9.1":                    "http://127.8.9.1",
 		"http://[::1]:9000":                   "http://[::1]:9000",
 	} {
-		if validationError := ValidateBaseURL(address); validationError != nil {
-			t.Errorf("ValidateBaseURL(%q) = %v, want it accepted", address, validationError)
+		for _, allowInsecureHTTP := range []bool{false, true} {
+			if validationError := ValidateBaseURL(address, allowInsecureHTTP); validationError != nil {
+				t.Errorf("ValidateBaseURL(%q, %t) = %v, want it accepted", address, allowInsecureHTTP, validationError)
+			}
+		}
+		if SendsTokenUnencrypted(address) {
+			t.Errorf("SendsTokenUnencrypted(%q) = true, want false", address)
 		}
 		if baseURL := NewClient(address, "token", "test").BaseURL; baseURL != expected {
 			t.Errorf("the client for %q calls %q, want %q", address, baseURL, expected)
@@ -57,7 +62,7 @@ func TestValidateBaseURLRefusals(t *testing.T) {
 		"https://example.com/#":                  "fragment",
 		"https://person:word@example.com:port/x": "not a valid URL",
 	} {
-		validationError := ValidateBaseURL(address)
+		validationError := ValidateBaseURL(address, false)
 		if validationError == nil {
 			t.Errorf("ValidateBaseURL(%q) accepted it", address)
 			continue
@@ -67,6 +72,29 @@ func TestValidateBaseURLRefusals(t *testing.T) {
 		}
 		if strings.Contains(validationError.Error(), "word@") || strings.Contains(validationError.Error(), "person") {
 			t.Errorf("ValidateBaseURL(%q) repeats the address: %q", address, validationError)
+		}
+	}
+}
+
+func TestValidateBaseURLAllowsInsecureHTTPWhenAsked(t *testing.T) {
+	for _, address := range []string{"http://platform.example.com", "HTTP://platform.example.com:8080/ankra/", "http://192.0.2.10"} {
+		validationError := ValidateBaseURL(address, false)
+		if validationError == nil || !strings.Contains(validationError.Error(), "ANKRA_ALLOW_INSECURE_HTTP=1") {
+			t.Errorf("ValidateBaseURL(%q, false) = %v, want a refusal that names the variable", address, validationError)
+		}
+		if allowedError := ValidateBaseURL(address, true); allowedError != nil {
+			t.Errorf("ValidateBaseURL(%q, true) = %v, want it accepted", address, allowedError)
+		}
+		if !SendsTokenUnencrypted(address) {
+			t.Errorf("SendsTokenUnencrypted(%q) = false, want true", address)
+		}
+	}
+	for _, address := range []string{
+		"http://person:word@example.com", "http://person@example.com", "http://example.com?option=1", "http://example.com/?",
+		"http://example.com#part", "http://", "ftp://example.com", "example.com",
+	} {
+		if ValidateBaseURL(address, true) == nil {
+			t.Errorf("ValidateBaseURL(%q, true) accepted it", address)
 		}
 	}
 }
