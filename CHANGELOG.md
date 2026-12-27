@@ -7,6 +7,7 @@ These can stop a configuration that works today. Read them before you upgrade.
 * These arguments are now sensitive: `manifest_base64` on `ankra_cluster`, `env` values on `ankra_application_demo_config`, `inputs` on `ankra_application_deployment`, `inputs` on `ankra_pipeline_schedule`, `url` on `ankra_mcp_server` and `config.url` on `ankra_security_evidence_destination`. An `output` that shows one of them fails until it has `sensitive = true`, and `for_each` cannot use one directly.
 * An `http` address in `base_url` or `ANKRA_BASE_URL` is refused when its host is not a loopback address, unless the environment variable `ANKRA_ALLOW_INSECURE_HTTP=1` is set. With it the provider works as before and warns that the API token is sent unencrypted. The Ankra CLI reads the same variable.
 * An address in `base_url` or `ANKRA_BASE_URL` that holds a user name, password, query or fragment is refused, also with that variable set.
+* A saved plan can be reported as stale when it is applied after a refresh, if a resource has more than one sensitive value. Planning again clears it.
 
 FEATURES:
 
