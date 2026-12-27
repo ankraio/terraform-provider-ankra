@@ -64,10 +64,10 @@ type Client struct {
 	// (ResolveProject), because the platform accepts only an ID in the
 	// project header.
 	ProjectSlug string
-	// UnresolvedScope, when set, names a scope argument (organisation_id or
-	// project_id) whose value is not known yet. Every request is refused rather
-	// than sent without it, because an absent header silently means a
-	// different organisation or project.
+	// UnresolvedScope, when set, names an argument (base_url, organisation_id
+	// or project_id) whose value is not known yet. Every request is refused
+	// rather than sent without it: an absent header silently means a different
+	// organisation or project, and a request needs the address it is meant for.
 	UnresolvedScope string
 	MaxRetries      int
 	// projectScope caches FloatingProjectCount. It is a pointer so the
@@ -91,7 +91,7 @@ func NewClient(baseURL, token, userAgent string) *Client {
 		MaxRetries:   DefaultMaxRetries,
 		projectScope: &projectScopeCheck{},
 		projectSlugs: &projectSlugDirectory{},
-		HTTPClient:   &http.Client{Timeout: DefaultTimeout},
+		HTTPClient:   &http.Client{Timeout: DefaultTimeout, CheckRedirect: checkRedirect},
 	}
 }
 
@@ -220,7 +220,7 @@ func (client *Client) attempt(ctx context.Context, method, path string, encodedB
 
 	response, err := client.HTTPClient.Do(request)
 	if err != nil {
-		return nil, 0, fmt.Errorf("performing request: %w", err)
+		return nil, 0, requestError(err)
 	}
 	defer response.Body.Close()
 
@@ -239,11 +239,13 @@ func (client *Client) attempt(ctx context.Context, method, path string, encodedB
 // POST that provisions a cluster may well have been executed before the
 // failure surfaced, and repeating it would create a second cluster. A 429 is
 // safe for any method, because it means the request was rejected unprocessed.
+// A refused redirect is final: the platform would answer with it again.
 func isRetryable(method string, statusCode int, transportError error) bool {
 	if statusCode == http.StatusTooManyRequests {
 		return true
 	}
-	if !isIdempotentMethod(method) {
+	var redirectError *RedirectError
+	if !isIdempotentMethod(method) || errors.As(transportError, &redirectError) {
 		return false
 	}
 	if transportError != nil {
