@@ -109,8 +109,9 @@ func (deploymentResource *applicationDeploymentResource) Schema(ctx context.Cont
 			"inputs": schema.MapAttribute{
 				MarkdownDescription: "Deploy options the application declares, such as `ingress_host`, by name. Changing them redeploys in place; " +
 					"an option removed here returns to the application's default. The platform does not report the options back, " +
-					"so a change made outside Terraform is not detected.",
+					"so a change made outside Terraform is not detected. Treated as sensitive because an option can carry a credential.",
 				Optional:    true,
+				Sensitive:   true,
 				ElementType: types.StringType,
 			},
 			"stack_name": schema.StringAttribute{

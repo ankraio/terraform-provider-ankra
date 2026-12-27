@@ -104,7 +104,8 @@ type APIError struct {
 }
 
 func (apiError *APIError) Error() string {
-	return fmt.Sprintf("ankra API %s %s returned %d: %s", apiError.Method, apiError.Path, apiError.StatusCode, apiError.Body)
+	return fmt.Sprintf("ankra API %s %s returned %d: %s", apiError.Method, apiError.Path, apiError.StatusCode,
+		shortenErrorText(apiError.Body, maximumErrorBodyLength))
 }
 
 // IsNotFound reports whether the error is a 404 from the platform API.
@@ -169,7 +170,7 @@ func (client *Client) doRequestStatus(ctx context.Context, method, path string, 
 		if err != nil {
 			lastError = err
 		} else {
-			lastError = &APIError{Method: method, Path: path, StatusCode: statusCode, Body: redactErrorBody(statusCode, responseBytes)}
+			lastError = &APIError{Method: method, Path: path, StatusCode: statusCode, Body: redactErrorBody(responseBytes)}
 		}
 
 		if attempt == attempts || !isRetryable(method, statusCode, err) {

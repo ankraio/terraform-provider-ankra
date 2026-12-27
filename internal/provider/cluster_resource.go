@@ -213,8 +213,9 @@ func (clusterResourceInstance *clusterResource) Schema(ctx context.Context, _ re
 										Optional:            true,
 									},
 									"manifest_base64": schema.StringAttribute{
-										MarkdownDescription: "Base64-encoded manifest content.",
+										MarkdownDescription: "Base64-encoded manifest content. Treated as sensitive because a manifest can be a Kubernetes Secret.",
 										Required:            true,
+										Sensitive:           true,
 									},
 									"parents": schema.ListAttribute{
 										MarkdownDescription: parentsDescription,

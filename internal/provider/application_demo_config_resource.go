@@ -74,7 +74,7 @@ func (demoResource *applicationDemoConfigResource) Schema(_ context.Context, _ r
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name":  schema.StringAttribute{MarkdownDescription: "Variable name.", Required: true},
-						"value": schema.StringAttribute{MarkdownDescription: "Variable value.", Required: true},
+						"value": schema.StringAttribute{MarkdownDescription: "Variable value.", Required: true, Sensitive: true},
 						"secret": schema.BoolAttribute{
 							MarkdownDescription: "Whether the value references secret slots. Defaults to `false`.",
 							Optional:            true,

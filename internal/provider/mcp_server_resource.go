@@ -86,8 +86,10 @@ func (server *mcpServerResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"url": schema.StringAttribute{
-				MarkdownDescription: "Endpoint URL. For `http` and `sse` it must be a public http(s) endpoint; for `stdio` it is only an identifier.",
-				Required:            true,
+				MarkdownDescription: "Endpoint URL. For `http` and `sse` it must be a public http(s) endpoint; for `stdio` it is only an identifier. " +
+					"Treated as sensitive because an address can carry a credential.",
+				Required:  true,
+				Sensitive: true,
 			},
 			"env": schema.MapAttribute{
 				MarkdownDescription: "Environment variables and headers sent to the server. Only the keys you set are managed: keys " +
