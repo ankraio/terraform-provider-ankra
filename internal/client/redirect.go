@@ -63,6 +63,9 @@ func checkRedirect(request *http.Request, via []*http.Request) error {
 	case len(via) > maximumRedirects:
 		refusal.Reason = fmt.Sprintf("it is more than %d redirects away", maximumRedirects)
 	default:
+		// Some versions of net/http compare host names by case and leave the
+		// token out when a redirect only changes it.
+		request.Header.Set("Authorization", previous.Header.Get("Authorization"))
 		return nil
 	}
 	return refusal

@@ -84,6 +84,10 @@ func TestRedirectsWithinTheHostAreFollowed(t *testing.T) {
 		"host name in another case": {
 			baseURL: "https://example.com", method: http.MethodGet, statusCode: http.StatusFound,
 			locations: map[string]string{"https://example.com/thing": "https://EXAMPLE.com/other"}, last: "GET https://EXAMPLE.com/other"},
+		"host name in another case, then another path": {
+			baseURL: "https://example.com", method: http.MethodGet, statusCode: http.StatusFound,
+			locations: map[string]string{"https://example.com/thing": "https://EXAMPLE.com/other", "https://EXAMPLE.com/other": "/last"},
+			last:      "GET https://EXAMPLE.com/last"},
 		"the default port, named": {
 			baseURL: "http://example.com:80", method: http.MethodGet, statusCode: http.StatusFound,
 			locations: map[string]string{"http://example.com:80/thing": "https://example.com:443/thing"}, last: "GET https://example.com:443/thing"},
