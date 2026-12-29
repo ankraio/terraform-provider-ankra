@@ -56,6 +56,7 @@ type StackProfileVersion struct {
 	Version     int64                           `json:"version"`
 	Channel     string                          `json:"channel"`
 	Changelog   *string                         `json:"changelog"`
+	AppURL      *string                         `json:"app_url"`
 	CreatedAt   string                          `json:"created_at"`
 	Deprecation *StackProfileVersionDeprecation `json:"deprecation"`
 	Warnings    []string                        `json:"warnings"`
@@ -112,6 +113,9 @@ type StackProfileVersionSave struct {
 	IncludeAddonConfigurations bool    `json:"include_addon_configurations"`
 	Channel                    *string `json:"channel,omitempty"`
 	Changelog                  *string `json:"changelog,omitempty"`
+	// AppURL left out keeps the address of the version before, and an empty
+	// one removes it.
+	AppURL *string `json:"app_url,omitempty"`
 }
 
 // StackProfileVersionDeprecate is the deprecation body. Reason is one of

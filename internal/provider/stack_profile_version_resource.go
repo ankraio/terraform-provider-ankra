@@ -49,6 +49,7 @@ type stackProfileVersionModel struct {
 	IncludeAddonConfigurations types.Bool                           `tfsdk:"include_addon_configurations"`
 	Channel                    types.String                         `tfsdk:"channel"`
 	Changelog                  types.String                         `tfsdk:"changelog"`
+	AppURL                     types.String                         `tfsdk:"app_url"`
 	Deprecation                *stackProfileVersionDeprecationModel `tfsdk:"deprecation"`
 	Version                    types.Int64                          `tfsdk:"version"`
 	VersionID                  types.String                         `tfsdk:"version_id"`
@@ -114,6 +115,21 @@ func (versionResource *stackProfileVersionResource) Schema(_ context.Context, _ 
 				MarkdownDescription: "What changed in this version. Only sent when the version is published: a later change " +
 					"is kept in state and does not publish another version, because a published version is immutable.",
 				Optional: true,
+			},
+			"app_url": schema.StringAttribute{
+				MarkdownDescription: "Where the installed app answers, such as `https://shop.$${{ ankra.cluster_domain }}` " +
+					"(in Terraform, write the `$` before the braces twice). A Deploy on Ankra link to the profile shows it " +
+					"before Deploy and opens it afterwards. It starts with `https://`, and the only variable it takes is " +
+					"`ankra.cluster_domain`, the public domain of the cluster the profile is installed on. Left out, the " +
+					"version keeps the address of the version before it; `\"\"` publishes a version without one. Changing it " +
+					"publishes a new version.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIf(stackProfileAppURLChanged,
+						"Changing the address publishes a new version.", "Changing the address publishes a new version."),
+				},
 			},
 			"deprecation": schema.SingleNestedAttribute{
 				MarkdownDescription: "Withdraws the version from new deployments. Unset clears it. The platform refuses to " +
@@ -191,6 +207,7 @@ func (versionResource *stackProfileVersionResource) Create(ctx context.Context, 
 		IncludeAddonConfigurations: plan.IncludeAddonConfigurations.ValueBool(),
 		Channel:                    stringPointer(plan.Channel),
 		Changelog:                  stringPointer(plan.Changelog),
+		AppURL:                     stringPointer(plan.AppURL),
 	})
 	if err != nil {
 		response.Diagnostics.AddError("Unable to publish stack profile version", err.Error())
@@ -259,6 +276,9 @@ func (versionResource *stackProfileVersionResource) Update(ctx context.Context, 
 		return
 	}
 
+	if plan.AppURL.IsUnknown() {
+		plan.AppURL = state.AppURL
+	}
 	profileID := state.ProfileID.ValueString()
 	version := state.Version.ValueInt64()
 	switch {
@@ -314,6 +334,13 @@ func (versionResource *stackProfileVersionResource) applyDeprecation(ctx context
 	return true
 }
 
+// stackProfileAppURLChanged replaces the version when its address changes. An
+// unset address and an empty one are the same version.
+func stackProfileAppURLChanged(_ context.Context, request planmodifier.StringRequest, response *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	response.RequiresReplace = !request.PlanValue.IsUnknown() &&
+		request.StateValue.ValueString() != request.PlanValue.ValueString()
+}
+
 func stackProfileDeprecationsEqual(left, right *stackProfileVersionDeprecationModel) bool {
 	if left == nil || right == nil {
 		return left == right
@@ -335,6 +362,13 @@ func stackProfileVersionToState(version *client.StackProfileVersion, state *stac
 		if version.Changelog != nil {
 			state.Changelog = optionalString(*version.Changelog)
 		}
+	}
+	// An address configured as "" stays "", since the platform reports none.
+	switch {
+	case version.AppURL != nil:
+		state.AppURL = types.StringValue(*version.AppURL)
+	case state.AppURL.ValueString() != "" || state.AppURL.IsUnknown():
+		state.AppURL = types.StringNull()
 	}
 	if version.Deprecation == nil {
 		state.Deprecation = nil

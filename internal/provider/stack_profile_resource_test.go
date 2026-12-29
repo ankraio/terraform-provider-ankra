@@ -85,7 +85,15 @@ func newStackProfileFake(t *testing.T) *stackProfileFake {
 		if changelog == "" {
 			changelog = nil
 		}
-		version := map[string]any{"id": nextIdentifier("vvvvvvvv"), "version": number, "channel": channel, "changelog": changelog,
+		// Left out, a version keeps the address of the one before; "" drops it.
+		appURL, isSent := body["app_url"]
+		if previous := fake.versions[profileID]; !isSent && len(previous) > 0 {
+			appURL = previous[len(previous)-1]["app_url"]
+		}
+		if appURL == "" {
+			appURL = nil
+		}
+		version := map[string]any{"id": nextIdentifier("vvvvvvvv"), "version": number, "channel": channel, "changelog": changelog, "app_url": appURL,
 			"created_at": "2026-10-17T00:00:00Z", "deprecation": nil, "spec": map[string]any{}, "parameters": []any{}}
 		fake.versions[profileID] = append(fake.versions[profileID], version)
 		fake.profiles[profileID]["latest_version"] = number
@@ -546,6 +554,63 @@ resource "ankra_stack_profile_logo" "logo" {
 				return fmt.Errorf("profiles left after destroy")
 			}
 			return nil
+		},
+	})
+}
+
+// The address belongs to the version: a change publishes one, and a
+// configuration that leaves it out keeps what the profile has.
+func TestAccStackProfileVersionAppURL(t *testing.T) {
+	fake := newStackProfileFake(t)
+	configuration := func(settings string) string {
+		return fake.providerBlock() + fmt.Sprintf(`
+resource "ankra_stack_profile" "shop" {
+  name              = "shop"
+  source_cluster_id = "c1111111-0000-0000-0000-000000000001"
+  stack_name        = "shop"
+}
+
+resource "ankra_stack_profile_version" "shop" {
+  profile_id        = ankra_stack_profile.shop.id
+  source_cluster_id = "c1111111-0000-0000-0000-000000000001"
+  stack_name        = "shop"
+  %s
+}
+`, settings)
+	}
+	const address = "https://shop.${{ ankra.cluster_domain }}"
+	const configured = `app_url = "https://shop.$${{ ankra.cluster_domain }}"`
+	const name = "ankra_stack_profile_version.shop"
+	saves := func(want int) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			if len(fake.versionSaves) != want {
+				return fmt.Errorf("%d versions were published, want %d", len(fake.versionSaves), want)
+			}
+			return nil
+		}
+	}
+	notSent := func(_ *terraform.State) error {
+		if _, isSent := fake.versionSaves[0]["app_url"]; isSent {
+			return fmt.Errorf("an address that is not configured was sent")
+		}
+		return nil
+	}
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: configuration(""), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckNoResourceAttr(name, "app_url"), saves(1), notSent)},
+			{Config: configuration(`app_url = ""`), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "app_url", ""), saves(1))},
+			{Config: configuration(configured), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "app_url", address),
+				resource.TestCheckResourceAttr(name, "version", "3"), saves(2))},
+			{Config: configuration(""), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "app_url", address), saves(2))},
+			{Config: configuration(`changelog = "a note"`), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "app_url", address), saves(2))},
+			{Config: configuration(`app_url = ""`), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "app_url", ""), saves(3))},
 		},
 	})
 }
