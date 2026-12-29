@@ -21,6 +21,7 @@ resource "ankra_stack_profile_version" "cert_manager_bump" {
   source_cluster_id = "3f0c6c1e-8a4b-4f39-9d55-1a2b3c4d5e6f"
   stack_name        = "platform"
   changelog         = "cert-manager 1.16"
+  app_url           = "https://shop.$${{ ankra.cluster_domain }}"
 }
 
 resource "ankra_stack_profile_version" "withdrawn" {
@@ -47,6 +48,7 @@ resource "ankra_stack_profile_version" "withdrawn" {
 
 ### Optional
 
+- `app_url` (String) Where the installed app answers, such as `https://shop.$${{ ankra.cluster_domain }}` (in Terraform, write the `$` before the braces twice). A Deploy on Ankra link to the profile shows it before Deploy and opens it afterwards. It starts with `https://`, and the only variable it takes is `ankra.cluster_domain`, the public domain of the cluster the profile is installed on. Left out, the version keeps the address of the version before it; `""` publishes a version without one. Changing it publishes a new version.
 - `changelog` (String) What changed in this version. Only sent when the version is published: a later change is kept in state and does not publish another version, because a published version is immutable.
 - `channel` (String) Release channel. Defaults to `stable`.
 - `deprecation` (Attributes) Withdraws the version from new deployments. Unset clears it. The platform refuses to deprecate the profile's current version, which a newly published version always is, so set this only after another version has been made current. (see [below for nested schema](#nestedatt--deprecation))

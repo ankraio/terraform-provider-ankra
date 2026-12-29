@@ -25,6 +25,7 @@ FEATURES:
 
 ENHANCEMENTS:
 
+* resource/ankra_stack_profile_version: new optional `app_url`, where the installed app answers. A Deploy on Ankra link to the profile shows it before Deploy and opens it afterwards. Left out, a version keeps the address of the version before it, so an existing configuration plans no change. Changing it publishes a new version.
 * Changing the name of a cluster no longer replaces it. `cluster_name` on `ankra_cluster` and `name` on every provisioned and managed cluster resource rename the cluster in place. The platform refuses to rename a cluster that is connected to a Git repository, which every `ankra_cluster` is, and a cluster on Ankra Cloud; the apply then fails and the cluster stays as it is. To replace a cluster on purpose, use `terraform apply -replace`.
 * Changing `description` on a provisioned or managed cluster resource changes it in place instead of replacing the cluster. A description changed outside Terraform now shows in the next plan, but only where the argument is set.
 
