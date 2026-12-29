@@ -21,6 +21,8 @@ FEATURES:
 * **New Resource:** `ankra_pages_site_networks` - the networks a site opens from. Destroy clears them, or a change of site does, and the plan warns that the site then opens from more networks.
 * **New Resource:** `ankra_pages_site_headers` - whether search engines may list a site and other sites may frame it.
 * **New Resource:** `ankra_pages_rules` - the organisation's rules for all of its Pages sites. Destroy leaves them in force.
+* **New Resource:** `ankra_tunnel` - an Ankra Tunnel, which publishes a service that has no public address on a hostname of the organisation. The connector's `token` is kept in state (marked sensitive) and null after an import, because the platform returns it only when it is minted. Change a value in `rotation_triggers` to replace it in place. Import by name or ID. Tunnels are switched on per organisation.
+* **New Data Source:** `ankra_tunnel` - one tunnel by name or ID: its status, hostnames, connected connectors and what a connector runs with, without the token.
 * **New Resource:** `ankra_domain_landing_page` and `ankra_domain_landing_page_logo` - what domains bought through Ankra show until they point somewhere.
 
 ENHANCEMENTS:
