@@ -7,6 +7,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -72,8 +73,9 @@ func (demoResource *applicationDemoConfigResource) Schema(_ context.Context, _ r
 			},
 			"env": schema.ListNestedAttribute{
 				MarkdownDescription: "Environment variables every demo starts with. A secret one carries `${SECRET_SLOT:<uuid>}` references rather than plaintext. " +
-					"When the platform does not answer the value of a secret variable, Terraform keeps the value it has in state, " +
-					"so a change of that value made outside Terraform is not detected. After an import there is no such value: " +
+					"When the platform answers `***` for a secret variable, or a `${SECRET_SLOT:<uuid>}` reference while its value in state is a plain one, " +
+					"Terraform keeps the value it has in state, so a change made outside Terraform is not detected, " +
+					"including one to another reference. After an import there is no such value: " +
 					"the next plan shows the variable as changed, and applying it writes the configured value.",
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
@@ -182,7 +184,7 @@ func applicationDemoUpdateFrom(ctx context.Context, model *applicationDemoConfig
 	return update
 }
 
-var applicationDemoSecretReference = regexp.MustCompile(`^\$\{SECRET_SLOT:[^{}]+\}$`)
+var applicationDemoSecretReference = regexp.MustCompile(`^\$\{SECRET_SLOT:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}$`)
 
 // applicationDemoStateEnvironment is the environment a refresh takes the values
 // the platform does not answer from. The platform always answers a reference,
@@ -198,8 +200,22 @@ func applicationDemoStateEnvironment(environment []applicationDemoEnvironmentMod
 	return known
 }
 
+// applicationDemoStandsForKnownValue reports whether the platform's answer for
+// a secret variable stands for the known value: ApplicationDemoHiddenValue does
+// for any, and a reference does for a plain one. A known value that is blank,
+// or holds a reference or a placeholder, is compared with an answered reference
+// as it is.
+func applicationDemoStandsForKnownValue(answered string, known types.String) bool {
+	if answered == client.ApplicationDemoHiddenValue {
+		return true
+	}
+	plain := known.ValueString()
+	return applicationDemoSecretReference.MatchString(answered) && strings.TrimSpace(plain) != "" &&
+		plain != client.ApplicationDemoHiddenValue && !strings.Contains(plain, "${")
+}
+
 // applicationDemoEnvironmentFrom turns the platform's variables into the
-// model's. A secret variable answered as ApplicationDemoHiddenValue takes the
+// model's. A secret variable whose answer stands for a known value takes the
 // value of the known secret variable of the same name; the first of a repeated
 // name takes the first, the second the second. Without one it stays as answered.
 func applicationDemoEnvironmentFrom(answered []client.ApplicationDemoEnvironmentVariable, known []applicationDemoEnvironmentModel) []applicationDemoEnvironmentModel {
@@ -212,7 +228,7 @@ func applicationDemoEnvironmentFrom(answered []client.ApplicationDemoEnvironment
 	for _, variable := range answered {
 		value := types.StringValue(variable.Value)
 		if sameName := knownByName[variable.Name]; len(sameName) > 0 {
-			if variable.Secret && variable.Value == client.ApplicationDemoHiddenValue && sameName[0].Secret.ValueBool() {
+			if variable.Secret && sameName[0].Secret.ValueBool() && applicationDemoStandsForKnownValue(variable.Value, sameName[0].Value) {
 				value = sameName[0].Value
 			}
 			knownByName[variable.Name] = sameName[1:]
@@ -346,7 +362,7 @@ func (demoResource *applicationDemoConfigResource) Delete(ctx context.Context, r
 
 // ImportState imports by application id. The minted password is never read
 // back, so `generated_password` imports as null, and a secret variable the
-// platform does not answer imports as ApplicationDemoHiddenValue.
+// platform does not answer imports as ApplicationDemoHiddenValue or a reference.
 func (demoResource *applicationDemoConfigResource) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("application_id"), request, response)
 }

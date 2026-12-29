@@ -19,6 +19,7 @@ import (
 const (
 	demoConfigAddress        = "ankra_application_demo_config.web"
 	demoConfigTokenReference = "${SECRET_SLOT:11111111-1111-1111-1111-111111111111}"
+	demoConfigOtherReference = "${SECRET_SLOT:22222222-2222-2222-2222-222222222222}"
 )
 
 func demoConfigVariable(name string, value string, isSecret bool) applicationDemoEnvironmentModel {
@@ -67,6 +68,64 @@ func TestApplicationDemoEnvironmentFrom(t *testing.T) {
 			[]answer{{Name: "RENAMED", Value: "***", Secret: true}, {Name: "KEPT", Value: "***", Secret: true}},
 			[]model{demoConfigVariable("ORIGINAL", "one", true), demoConfigVariable("KEPT", "two", true)},
 			[]model{demoConfigVariable("RENAMED", "***", true), demoConfigVariable("KEPT", "two", true)},
+		},
+		"a reference stands for a known plain value": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "configured", true)},
+			[]model{demoConfigVariable("PASSWORD", "configured", true)},
+		},
+		"another reference replaces a known one": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigOtherReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigOtherReference, true)},
+		},
+		"a reference is taken as answered over a hidden value": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "***", true)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"a reference is taken as answered over a blank value": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "", true)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"a reference is taken as answered over text around a reference": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "prefix-"+demoConfigOtherReference, true)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"a reference is taken as answered over a placeholder": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "${{ ankra.demo_database.url }}", true)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"text around a reference is no reference": {
+			[]answer{{Name: "PASSWORD", Value: "prefix-" + demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "configured", true)},
+			[]model{demoConfigVariable("PASSWORD", "prefix-"+demoConfigTokenReference, true)},
+		},
+		"a reference in a plain variable is taken as answered": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: false}},
+			[]model{demoConfigVariable("PASSWORD", "configured", false)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, false)},
+		},
+		"a reference in a variable made secret elsewhere is taken as answered": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			[]model{demoConfigVariable("PASSWORD", "configured", false)},
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"nothing is known for an imported reference": {
+			[]answer{{Name: "PASSWORD", Value: demoConfigTokenReference, Secret: true}},
+			nil,
+			[]model{demoConfigVariable("PASSWORD", demoConfigTokenReference, true)},
+		},
+		"a reference stands for no null or unknown value": {
+			[]answer{{Name: "NULL", Value: demoConfigTokenReference, Secret: true}, {Name: "UNKNOWN", Value: demoConfigTokenReference, Secret: true}},
+			[]model{
+				{Name: types.StringValue("NULL"), Value: types.StringNull(), Secret: types.BoolValue(true)},
+				{Name: types.StringValue("UNKNOWN"), Value: types.StringUnknown(), Secret: types.BoolValue(true)},
+			},
+			[]model{demoConfigVariable("NULL", demoConfigTokenReference, true), demoConfigVariable("UNKNOWN", demoConfigTokenReference, true)},
 		},
 		"a removed variable is gone": {
 			nil,
@@ -210,9 +269,19 @@ func TestAccApplicationDemoConfigCreateAnswerWithoutValues(t *testing.T) {
 }
 
 func TestAccApplicationDemoConfigImportWithoutValues(t *testing.T) {
+	testAccApplicationDemoConfigImport(t, "", "***")
+}
+
+func TestAccApplicationDemoConfigImportAnsweredAsReference(t *testing.T) {
+	testAccApplicationDemoConfigImport(t, demoConfigOtherReference, demoConfigOtherReference)
+}
+
+func testAccApplicationDemoConfigImport(t *testing.T, reference string, imported string) {
+	t.Helper()
 	fake := newApplicationFake(t)
 	fake.applications["app-1"] = map[string]any{"id": "app-1", "name": "web"}
 	fake.hideDemoValues = true
+	fake.demoReference = reference
 	fake.demos["app-1"] = map[string]any{"database": false, "protected": false, "env": []any{
 		map[string]any{"name": "PASSWORD", "value": "stored", "secret": true},
 	}}
@@ -228,7 +297,7 @@ func TestAccApplicationDemoConfigImportWithoutValues(t *testing.T) {
 				ImportStateId:      "app-1",
 				ImportStatePersist: true,
 				ImportStateCheck: func(states []*terraform.InstanceState) error {
-					if len(states) != 1 || states[0].Attributes["env.0.value"] != "***" {
+					if len(states) != 1 || states[0].Attributes["env.0.value"] != imported {
 						return fmt.Errorf("imported %v", states)
 					}
 					return nil
@@ -243,6 +312,63 @@ func TestAccApplicationDemoConfigImportWithoutValues(t *testing.T) {
 					resource.TestCheckResourceAttr(demoConfigAddress, "env.0.value", "configured"),
 					fake.checkStoredDemoValue("PASSWORD", "configured"),
 				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDemoConfigKeepsPlainValuesAnsweredAsReferences(t *testing.T) {
+	fake := newApplicationFake(t)
+	fake.applications["app-1"] = map[string]any{"id": "app-1", "name": "web"}
+	fake.hideDemoValues = true
+	fake.hideWrittenDemoValues = true
+	fake.demoReference = demoConfigOtherReference
+
+	plain := func(value string) string {
+		return demoConfigBlock(fake, `
+    { name = "PASSWORD", value = "`+value+`", secret = true },
+    { name = "TOKEN", value = "$`+demoConfigTokenReference+`", secret = true },
+    { name = "MODE", value = "demo" },
+  `)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: plain("first"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(demoConfigAddress, "env.0.value", "first"),
+					resource.TestCheckResourceAttr(demoConfigAddress, "env.1.value", demoConfigTokenReference),
+				),
+			},
+			{
+				Config: plain("second"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(demoConfigAddress, "env.0.value", "second"),
+					fake.checkStoredDemoValue("PASSWORD", "second"),
+				),
+			},
+			{
+				PreConfig: func() { fake.setStoredDemoValue("PASSWORD", demoConfigTokenReference) },
+				Config:    plain("second"),
+				PlanOnly:  true,
+			},
+			{
+				PreConfig:          func() { fake.setStoredDemoValue("TOKEN", demoConfigOtherReference) },
+				Config:             plain("second"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: plain("second"),
+				Check:  fake.checkStoredDemoValue("TOKEN", demoConfigTokenReference),
+			},
+			{
+				PreConfig:          func() { fake.setStoredDemoValue("MODE", demoConfigOtherReference) },
+				Config:             plain("second"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})

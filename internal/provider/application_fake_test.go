@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -58,6 +59,8 @@ type applicationFake struct {
 	// hideWrittenDemoValues makes the answer to a write do the same.
 	hideDemoValues        bool
 	hideWrittenDemoValues bool
+	// demoReference, when set, is what both answer instead of "***".
+	demoReference string
 	// trustedHeadRunUnsupported makes the merge train settings answer
 	// without trusted_head_run and ignore it, as a platform that predates it
 	// does.
@@ -575,7 +578,7 @@ func (fake *applicationFake) demoView(applicationID string, hideValues bool) map
 	}
 	view["env"] = stored["env"]
 	if environment, ok := stored["env"].([]any); ok && hideValues {
-		view["env"] = demoEnvironmentWithoutValues(environment)
+		view["env"] = demoEnvironmentWithoutValues(environment, fake.demoReference)
 	}
 	view["database"] = stored["database"]
 	view["protected"] = stored["protected"]
@@ -594,13 +597,13 @@ func (fake *applicationFake) demoView(applicationID string, hideValues bool) map
 	return view
 }
 
-func demoEnvironmentWithoutValues(environment []any) []any {
+func demoEnvironmentWithoutValues(environment []any, reference string) []any {
 	shown := make([]any, 0, len(environment))
 	for _, entry := range environment {
 		variable, _ := entry.(map[string]any)
 		copied := maps.Clone(variable)
 		if copied["secret"] == true && !strings.HasPrefix(fmt.Sprint(copied["value"]), "${SECRET_SLOT:") {
-			copied["value"] = "***"
+			copied["value"] = cmp.Or(reference, "***")
 		}
 		shown = append(shown, copied)
 	}
