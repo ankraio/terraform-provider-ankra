@@ -25,6 +25,7 @@ FEATURES:
 
 ENHANCEMENTS:
 
+* `ankra_application_demo_config` keeps the value in state of a secret `env` variable when the platform does not answer it, so an applied configuration shows no plan difference. A change of such a value made outside Terraform is not detected.
 * Changing the name of a cluster no longer replaces it. `cluster_name` on `ankra_cluster` and `name` on every provisioned and managed cluster resource rename the cluster in place. The platform refuses to rename a cluster that is connected to a Git repository, which every `ankra_cluster` is, and a cluster on Ankra Cloud; the apply then fails and the cluster stays as it is. To replace a cluster on purpose, use `terraform apply -replace`.
 * Changing `description` on a provisioned or managed cluster resource changes it in place instead of replacing the cluster. A description changed outside Terraform now shows in the next plan, but only where the argument is set.
 

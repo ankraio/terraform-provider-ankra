@@ -44,7 +44,7 @@ output "demo_password" {
 - `base_stack_id` (String) Identifier of the shared demo base stack demos depend on.
 - `database` (Boolean) Whether each demo gets its own Postgres database. Defaults to `false`.
 - `database_extensions` (List of String) Postgres extensions the demo database creates. Needs `database`.
-- `env` (Attributes List) Environment variables every demo starts with. A secret one carries `${SECRET_SLOT:<uuid>}` references rather than plaintext. (see [below for nested schema](#nestedatt--env))
+- `env` (Attributes List) Environment variables every demo starts with. A secret one carries `${SECRET_SLOT:<uuid>}` references rather than plaintext. When the platform does not answer the value of a secret variable, Terraform keeps the value it has in state, so a change of that value made outside Terraform is not detected. After an import there is no such value: the next plan shows the variable as changed, and applying it writes the configured value. (see [below for nested schema](#nestedatt--env))
 - `migrate_command` (String) Command run in the application image before the demo starts. Needs `database` or `base_stack_id`.
 - `protected` (Boolean) Whether demos sit behind Ankra's edge password guard. Defaults to `false`.
 
