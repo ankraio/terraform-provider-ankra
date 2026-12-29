@@ -98,6 +98,10 @@ func (client *Client) UpdateApplicationAIConfig(ctx context.Context, application
 	return &configuration, nil
 }
 
+// ApplicationDemoHiddenValue is what the platform answers for a secret variable
+// whose value it holds and does not answer.
+const ApplicationDemoHiddenValue = "***"
+
 // ApplicationDemoEnvironmentVariable is one variable every demo of the
 // application starts with. A secret one carries ${SECRET_SLOT:<uuid>}
 // references, never a plaintext value.

@@ -5,6 +5,9 @@ package provider
 
 import (
 	"context"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -69,8 +72,12 @@ func (demoResource *applicationDemoConfigResource) Schema(_ context.Context, _ r
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"env": schema.ListNestedAttribute{
-				MarkdownDescription: "Environment variables every demo starts with. A secret one carries `${SECRET_SLOT:<uuid>}` references rather than plaintext.",
-				Optional:            true,
+				MarkdownDescription: "Environment variables every demo starts with. A secret one carries `${SECRET_SLOT:<uuid>}` references rather than plaintext. " +
+					"When the platform answers `***` for a secret variable, or a `${SECRET_SLOT:<uuid>}` reference while its value in state is a plain one, " +
+					"Terraform keeps the value it has in state, so a change made outside Terraform is not detected, " +
+					"including one to another reference. After an import there is no such value: " +
+					"the next plan shows the variable as changed, and applying it writes the configured value.",
+				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name":  schema.StringAttribute{MarkdownDescription: "Variable name.", Required: true},
@@ -177,15 +184,68 @@ func applicationDemoUpdateFrom(ctx context.Context, model *applicationDemoConfig
 	return update
 }
 
-func applicationDemoToModel(configuration *client.ApplicationDemoConfiguration, model *applicationDemoConfigModel) {
-	model.Env = nil
-	for _, variable := range configuration.Env {
-		model.Env = append(model.Env, applicationDemoEnvironmentModel{
+var applicationDemoSecretReference = regexp.MustCompile(`^\$\{SECRET_SLOT:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}$`)
+
+// applicationDemoStateEnvironment is the environment a refresh takes the values
+// the platform does not answer from. The platform always answers a reference,
+// so one in state never stands for a hidden value: something else is stored
+// there now, and the plan has to show it.
+func applicationDemoStateEnvironment(environment []applicationDemoEnvironmentModel) []applicationDemoEnvironmentModel {
+	known := slices.Clone(environment)
+	for index := range known {
+		if applicationDemoSecretReference.MatchString(known[index].Value.ValueString()) {
+			known[index].Value = types.StringValue(client.ApplicationDemoHiddenValue)
+		}
+	}
+	return known
+}
+
+// applicationDemoStandsForKnownValue reports whether the platform's answer for
+// a secret variable stands for the known value: ApplicationDemoHiddenValue does
+// for any, and a reference does for a plain one. A known value that is blank,
+// or holds a reference or a placeholder, is compared with an answered reference
+// as it is.
+func applicationDemoStandsForKnownValue(answered string, known types.String) bool {
+	if answered == client.ApplicationDemoHiddenValue {
+		return true
+	}
+	plain := known.ValueString()
+	return applicationDemoSecretReference.MatchString(answered) && strings.TrimSpace(plain) != "" &&
+		plain != client.ApplicationDemoHiddenValue && !strings.Contains(plain, "${")
+}
+
+// applicationDemoEnvironmentFrom turns the platform's variables into the
+// model's. A secret variable whose answer stands for a known value takes the
+// value of the known secret variable of the same name; the first of a repeated
+// name takes the first, the second the second. Without one it stays as answered.
+func applicationDemoEnvironmentFrom(answered []client.ApplicationDemoEnvironmentVariable, known []applicationDemoEnvironmentModel) []applicationDemoEnvironmentModel {
+	knownByName := map[string][]applicationDemoEnvironmentModel{}
+	for _, variable := range known {
+		name := variable.Name.ValueString()
+		knownByName[name] = append(knownByName[name], variable)
+	}
+	var environment []applicationDemoEnvironmentModel
+	for _, variable := range answered {
+		value := types.StringValue(variable.Value)
+		if sameName := knownByName[variable.Name]; len(sameName) > 0 {
+			if variable.Secret && sameName[0].Secret.ValueBool() && applicationDemoStandsForKnownValue(variable.Value, sameName[0].Value) {
+				value = sameName[0].Value
+			}
+			knownByName[variable.Name] = sameName[1:]
+		}
+		environment = append(environment, applicationDemoEnvironmentModel{
 			Name:   types.StringValue(variable.Name),
-			Value:  types.StringValue(variable.Value),
+			Value:  value,
 			Secret: types.BoolValue(variable.Secret),
 		})
 	}
+	return environment
+}
+
+// applicationDemoToModel writes the platform's answer into the model, whose own
+// environment supplies the values the platform does not answer.
+func applicationDemoToModel(configuration *client.ApplicationDemoConfiguration, model *applicationDemoConfigModel) {
+	model.Env = applicationDemoEnvironmentFrom(configuration.Env, model.Env)
 	model.Database = types.BoolValue(configuration.Database)
 	model.BaseStackID = types.StringNull()
 	if configuration.BaseStack != nil && configuration.BaseStack.ID != "" {
@@ -258,6 +318,7 @@ func (demoResource *applicationDemoConfigResource) Read(ctx context.Context, req
 		response.Diagnostics.AddError("Unable to read application demo configuration", err.Error())
 		return
 	}
+	state.Env = applicationDemoStateEnvironment(state.Env)
 	applicationDemoToModel(configuration, &state)
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 	response.Diagnostics.Append(trackScope(ctx, demoResource.client, response.Private)...)
@@ -300,7 +361,8 @@ func (demoResource *applicationDemoConfigResource) Delete(ctx context.Context, r
 }
 
 // ImportState imports by application id. The minted password is never read
-// back, so `generated_password` imports as null.
+// back, so `generated_password` imports as null, and a secret variable the
+// platform does not answer imports as ApplicationDemoHiddenValue or a reference.
 func (demoResource *applicationDemoConfigResource) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("application_id"), request, response)
 }

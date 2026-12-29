@@ -4,10 +4,12 @@
 package provider
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -52,6 +54,13 @@ type applicationFake struct {
 	schedules         map[string]map[string]map[string]any
 	trains            map[string]map[string]any
 	bodies            map[string][]map[string]json.RawMessage
+	// hideDemoValues makes the demo configuration read answer "***" for a
+	// secret variable that holds a value instead of a reference, and
+	// hideWrittenDemoValues makes the answer to a write do the same.
+	hideDemoValues        bool
+	hideWrittenDemoValues bool
+	// demoReference, when set, is what both answer instead of "***".
+	demoReference string
 	// trustedHeadRunUnsupported makes the merge train settings answer
 	// without trusted_head_run and ignore it, as a platform that predates it
 	// does.
@@ -463,7 +472,7 @@ func (fake *applicationFake) registerApplicationConfigurationRoutes() {
 		if application == nil {
 			return
 		}
-		writeJSON(t, writer, http.StatusOK, fake.demoView(applicationID))
+		writeJSON(t, writer, http.StatusOK, fake.demoView(applicationID, fake.hideDemoValues))
 	})
 	fake.handle("PUT /api/v1/org/applications/{application_id}/demo-config", func(writer http.ResponseWriter, request *http.Request) {
 		applicationID, application := fake.application(writer, request)
@@ -501,7 +510,7 @@ func (fake *applicationFake) registerApplicationConfigurationRoutes() {
 			}
 			stored["protected"] = protected
 		}
-		view := fake.demoView(applicationID)
+		view := fake.demoView(applicationID, fake.hideWrittenDemoValues)
 		if generated != "" {
 			view["generated_password"] = generated
 		}
@@ -561,13 +570,16 @@ func (fake *applicationFake) aiConfigView(applicationID string) map[string]any {
 	}
 }
 
-func (fake *applicationFake) demoView(applicationID string) map[string]any {
+func (fake *applicationFake) demoView(applicationID string, hideValues bool) map[string]any {
 	stored := fake.demos[applicationID]
 	view := map[string]any{"env": []any{}, "database": false, "protected": false}
 	if stored == nil {
 		return view
 	}
 	view["env"] = stored["env"]
+	if environment, ok := stored["env"].([]any); ok && hideValues {
+		view["env"] = demoEnvironmentWithoutValues(environment, fake.demoReference)
+	}
 	view["database"] = stored["database"]
 	view["protected"] = stored["protected"]
 	if stored["protected"] == true {
@@ -583,6 +595,19 @@ func (fake *applicationFake) demoView(applicationID string) map[string]any {
 		view["database_extensions"] = extensions
 	}
 	return view
+}
+
+func demoEnvironmentWithoutValues(environment []any, reference string) []any {
+	shown := make([]any, 0, len(environment))
+	for _, entry := range environment {
+		variable, _ := entry.(map[string]any)
+		copied := maps.Clone(variable)
+		if copied["secret"] == true && !strings.HasPrefix(fmt.Sprint(copied["value"]), "${SECRET_SLOT:") {
+			copied["value"] = cmp.Or(reference, "***")
+		}
+		shown = append(shown, copied)
+	}
+	return shown
 }
 
 func (fake *applicationFake) registerApplicationDeploymentRoutes() {
